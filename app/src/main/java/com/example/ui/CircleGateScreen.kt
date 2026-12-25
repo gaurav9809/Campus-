@@ -61,6 +61,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 @Composable
 fun CircleGateScreen(
     displayName: String,
+    canCreateCircles: Boolean,
     existingCircles: List<Circle>,
     memberships: List<UserMembership>,
     deviceFingerprint: String,
@@ -71,7 +72,7 @@ fun CircleGateScreen(
     onDismiss: (() -> Unit)? = null,
     onSignOut: () -> Unit,
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0 = Create, 1 = Join
+    var mode by remember(canCreateCircles) { mutableIntStateOf(if (canCreateCircles) 0 else 1) } // 0 = Create, 1 = Join
     var circleName by remember { mutableStateOf("") }
     var circleDesc by remember { mutableStateOf("") }
     var inviteCode by remember { mutableStateOf("") }
@@ -185,28 +186,37 @@ fun CircleGateScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = mode == 0,
-                    onClick = { mode = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    icon = { Icon(Icons.Filled.AddCircle, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("mode_create_circle"),
-                ) {
-                    Text("Create Circle")
+            if (canCreateCircles) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = mode == 0,
+                        onClick = { mode = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = { Icon(Icons.Filled.AddCircle, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("mode_create_circle"),
+                    ) {
+                        Text("Create Circle")
+                    }
+                    SegmentedButton(
+                        selected = mode == 1,
+                        onClick = { mode = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = { Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("mode_join_circle"),
+                    ) {
+                        Text("Enter Invite")
+                    }
                 }
-                SegmentedButton(
-                    selected = mode == 1,
-                    onClick = { mode = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    icon = { Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("mode_join_circle"),
-                ) {
-                    Text("Enter Invite")
-                }
+                Spacer(Modifier.height(16.dp))
+            } else {
+                SecurityPill(
+                    text = "Invite-only access · Ask admin for a code",
+                    icon = Icons.Filled.Key,
+                    color = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                )
+                Spacer(Modifier.height(14.dp))
             }
-
-            Spacer(Modifier.height(16.dp))
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -214,7 +224,7 @@ fun CircleGateScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    if (mode == 0) {
+                    if (canCreateCircles && mode == 0) {
                         Text(
                             text = "Start your private college circle",
                             style = MaterialTheme.typography.titleLarge,

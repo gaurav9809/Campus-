@@ -106,6 +106,21 @@ object InstagramReelClient {
         )
     }
 
+    private val sharedTextUrlRegex = Regex(
+        """https://(?:www\.|m\.)?instagram\.com/(?:reel|reels|p)/[a-zA-Z0-9_\-]{3,64}(?:/)?[^\s]*""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Extracts the first valid Instagram Reel/Post link from text shared via Android's
+     * Share Sheet (e.g., "Check out this reel https://www.instagram.com/reel/ABC/?igsh=...").
+     */
+    fun extractReelUrlFromSharedText(sharedText: String?): ParsedReelLink? {
+        if (sharedText.isNullOrBlank()) return null
+        val candidate = sharedTextUrlRegex.find(sharedText)?.value ?: sharedText.trim()
+        return parseAndValidateReelUrl(candidate)
+    }
+
     fun buildSafeEmbedUrl(parsed: ParsedReelLink): String =
         "https://www.instagram.com/${parsed.kind}/${parsed.shortcode}/embed/"
 

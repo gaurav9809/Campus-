@@ -41,6 +41,8 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val photoUrl: String? = null,
+    val avatarBase64: String? = null,
+    val bio: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -78,6 +80,9 @@ data class Circle(
     val adminUid: String = "",
     val inviteCode: String = "",
     val memberUids: List<String> = emptyList(),
+    val reelsEnabled: Boolean = true,
+    val activeBroadcastReelId: String? = null,
+    val activeBroadcastTitle: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -89,8 +94,11 @@ data class CircleMember(
     val userId: String = "",
     val displayName: String = "",
     val photoUrl: String? = null,
+    val avatarBase64: String? = null,
+    val bio: String? = null,
     val role: String = MemberRole.MEMBER.name,
     val status: String = MemberStatus.PENDING.name,
+    val canWatchReels: Boolean = true,
     val inviteCodeUsed: String? = null,
     val publicKeyBase64: String = "",
     val keyFingerprint: String = "",
@@ -141,7 +149,27 @@ data class Post(
     val likedByUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+    val expiresAt: Timestamp? = null,
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val expMs = expiresAt?.toDate()?.time ?: return false
+        return expMs <= nowMs
+    }
+
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val expMs = expiresAt?.toDate()?.time ?: return "10h auto-delete"
+        val diffMin = ((expMs - nowMs) / 60_000L).coerceAtLeast(0L)
+        return when {
+            diffMin <= 0L -> "Expired"
+            diffMin < 60L -> "${diffMin}m left"
+            else -> {
+                val hours = diffMin / 60L
+                val mins = diffMin % 60L
+                if (mins == 0L) "${hours}h left" else "${hours}h ${mins}m left"
+            }
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

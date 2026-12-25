@@ -61,6 +61,10 @@ import com.example.R
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
 import com.example.ui.components.SecurityPill
+import com.example.ui.theme.IgOrange
+import com.example.ui.theme.IgPink
+import com.example.ui.theme.IgPurple
+import com.example.ui.theme.IgYellow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -152,8 +156,12 @@ fun AuthScreen(
 
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    brush = Brush.linearGradient(
+                        colors = listOf(IgYellow, IgOrange, IgPink, IgPurple)
+                    ),
+                ),
                 textAlign = TextAlign.Center,
             )
 

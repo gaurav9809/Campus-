@@ -81,9 +81,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.core.ImagePresets
 import com.example.core.bitmapToCompressedBase64
 import com.example.core.decodeBase64Bitmap
 import com.example.core.uriToCompressedBase64
+import com.example.data.CircleMember
 import com.example.data.Snap
 import com.example.data.SnapAuthorGroup
 import com.example.ui.components.AvatarCircle
@@ -100,6 +102,8 @@ import kotlinx.coroutines.launch
 fun StoriesTray(
     currentUserId: String,
     currentUserDisplayName: String,
+    currentUserAvatarBase64: String? = null,
+    membersById: Map<String, CircleMember> = emptyMap(),
     groups: List<SnapAuthorGroup>,
     onAddSnap: () -> Unit,
     onOpenGroup: (SnapAuthorGroup) -> Unit,
@@ -143,7 +147,11 @@ fun StoriesTray(
                             .padding(4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AvatarCircle(name = currentUserDisplayName, size = 56.dp)
+                        AvatarCircle(
+                            name = currentUserDisplayName,
+                            size = 56.dp,
+                            avatarBase64 = currentUserAvatarBase64,
+                        )
                     }
                     Surface(
                         shape = CircleShape,
@@ -205,7 +213,12 @@ fun StoriesTray(
                             .padding(4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AvatarCircle(name = group.authorName, size = 56.dp)
+                        val member = membersById[group.authorId]
+                        AvatarCircle(
+                            name = member?.displayName ?: group.authorName,
+                            size = 56.dp,
+                            avatarBase64 = member?.avatarBase64,
+                        )
                     }
                     if (group.snaps.size > 1) {
                         Surface(
@@ -226,7 +239,7 @@ fun StoriesTray(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = group.authorName.substringBefore(" "),
+                    text = (membersById[group.authorId]?.displayName ?: group.authorName).substringBefore(" "),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = if (group.hasUnseen) FontWeight.SemiBold else FontWeight.Normal,
                     ),
@@ -268,7 +281,12 @@ fun CreateSnapDialog(
             errorMsg = null
             isEncoding = true
             scope.launch {
-                val b64 = uriToCompressedBase64(context, uri)
+                val b64 = uriToCompressedBase64(
+                    context = context,
+                    uri = uri,
+                    maxEdgePx = ImagePresets.SNAP_MAX_EDGE_PX,
+                    maxBytes = ImagePresets.SNAP_MAX_BYTES,
+                )
                 isEncoding = false
                 if (b64 != null) {
                     encodedBase64 = b64
@@ -289,7 +307,11 @@ fun CreateSnapDialog(
             errorMsg = null
             isEncoding = true
             scope.launch {
-                val b64 = bitmapToCompressedBase64(bitmap)
+                val b64 = bitmapToCompressedBase64(
+                    bitmap = bitmap,
+                    maxEdgePx = ImagePresets.SNAP_MAX_EDGE_PX,
+                    maxBytes = ImagePresets.SNAP_MAX_BYTES,
+                )
                 isEncoding = false
                 if (b64 != null) {
                     encodedBase64 = b64
@@ -484,6 +506,7 @@ fun SnapViewerDialog(
     group: SnapAuthorGroup,
     currentUserId: String,
     isAdmin: Boolean,
+    authorAvatarBase64: String? = null,
     onDismiss: () -> Unit,
     onViewed: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -617,7 +640,11 @@ fun SnapViewerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    AvatarCircle(name = currentSnap.authorName, size = 36.dp)
+                    AvatarCircle(
+                        name = currentSnap.authorName,
+                        size = 36.dp,
+                        avatarBase64 = authorAvatarBase64,
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

@@ -201,7 +201,9 @@ test("Posts, comments, and Instagram Reels enforce schema and member-only access
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
 
-  // Valid post
+  // Valid 10h expiring post
+  const expires10h = new Date(Date.now() + 10 * 60 * 60 * 1000);
+  const expires24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await assertSucceeds(
     aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").set({
       authorId: ALICE_UID,
@@ -213,6 +215,22 @@ test("Posts, comments, and Instagram Reels enforce schema and member-only access
       likedByUids: [],
       createdAt: ts,
       updatedAt: ts,
+      expiresAt: expires10h,
+    })
+  );
+  // Reject post lasting longer than 11 hours
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_too_long").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      caption: "Should fail 24h expiry",
+      tag: "Campus",
+      likesCount: 0,
+      commentsCount: 0,
+      likedByUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+      expiresAt: expires24h,
     })
   );
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("posts").get());
@@ -333,3 +351,72 @@ test("24-hour Snaps enforce expiry window, view tracking, and member-only access
   // Outsider Eve cannot read snaps
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("snaps").get());
 });
+
+test("Only app creator can create new circles; members can customize avatar, name, and bio", async () => {
+  await seedCircleWithAdmin();
+  const ts = pastDate(1000);
+  const creatorDb = testEnv.authenticatedContext("creator_uid", { email: "jangidgaurav184@gmail.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@college.edu" }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Regular user CANNOT create a new circle
+  await assertFails(
+    bobDb.collection("circles").doc("circle_bob_hack").set({
+      name: "Unauthorized Group",
+      description: "Should fail",
+      adminUid: BOB_UID,
+      inviteCode: "BOB123",
+      memberUids: [BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // App creator CAN create a new circle
+  await assertSucceeds(
+    creatorDb.collection("circles").doc("circle_creator_ok").set({
+      name: "Official Squad",
+      description: "Invite only",
+      adminUid: "creator_uid",
+      inviteCode: "OFF123",
+      memberUids: ["creator_uid"],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Member can update their own displayName, avatarBase64, and bio
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("members").doc(ALICE_UID).update({
+      displayName: "Alice Pro",
+      avatarBase64: "AVATAR_JPEG_BASE64",
+      bio: "CS final year · Coffee lover",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Admin/creator can toggle circle Reels access and push a Watch-Together Reel
+  await assertSucceeds(
+    creatorDb.collection("circles").doc(CIRCLE_ID).update({
+      reelsEnabled: false,
+      activeBroadcastReelId: "reel_1",
+      activeBroadcastTitle: "Hostel Exam Night",
+      updatedAt: pastDate(150),
+    })
+  );
+
+  // Regular member Bob cannot unblock Reels or push broadcast
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).update({
+      reelsEnabled: true,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("members").doc(ALICE_UID).update({
+      canWatchReels: false,
+      updatedAt: pastDate(100),
+    })
+  );
+});
+

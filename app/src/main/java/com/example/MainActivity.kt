@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -49,17 +50,24 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingSharedText = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            handleIncomingShareIntent(intent)
+        }
         val initError = ensureFirebaseInitialized(this)
         setContent {
             val scope = rememberCoroutineScope()
             val selectedTheme by ThemePreferences.observeTheme(this)
                 .collectAsStateWithLifecycle(initialValue = AppThemeOption.MIDNIGHT)
+            val sharedText by pendingSharedText.collectAsStateWithLifecycle()
             CampusCircleTheme(themeOption = selectedTheme) {
                 AppContent(
                     initialError = initError,
@@ -67,7 +75,24 @@ class MainActivity : ComponentActivity() {
                     onSelectTheme = { option ->
                         scope.launch { ThemePreferences.saveTheme(this@MainActivity, option) }
                     },
+                    sharedText = sharedText,
+                    onConsumeSharedText = { pendingSharedText.value = null },
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming?.action == Intent.ACTION_SEND && incoming.type?.startsWith("text/") == true) {
+            val text = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!text.isNullOrEmpty()) {
+                pendingSharedText.value = text
             }
         }
     }
@@ -97,6 +122,8 @@ private fun AppContent(
     initialError: String?,
     currentTheme: AppThemeOption,
     onSelectTheme: (AppThemeOption) -> Unit,
+    sharedText: String?,
+    onConsumeSharedText: () -> Unit,
 ) {
     val context = LocalContext.current
     var initError by remember { mutableStateOf(initialError) }
@@ -158,6 +185,8 @@ private fun AppContent(
                 displayName = displayName,
                 currentTheme = currentTheme,
                 onSelectTheme = onSelectTheme,
+                sharedText = sharedText,
+                onConsumeSharedText = onConsumeSharedText,
             )
         }
     }

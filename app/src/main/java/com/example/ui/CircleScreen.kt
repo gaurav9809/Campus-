@@ -159,7 +159,7 @@ fun CircleScreen(
                                             action = Intent.ACTION_SEND
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "Join my private encrypted circle \"${circle.name}\" on CampusCircle! Use invite code: ${circle.inviteCode}"
+                                                "Join my private encrypted circle \"${circle.name}\" on Loopin! Use invite code: ${circle.inviteCode}"
                                             )
                                             type = "text/plain"
                                         }

@@ -9,6 +9,8 @@
         "displayName": { "type": "string", "description": "User display name." },
         "email": { "type": "string", "description": "Private email address (owner-only)." },
         "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "avatarBase64": { "type": "string", "description": "Optional custom compressed JPEG avatar photo." },
+        "bio": { "type": "string", "description": "Optional short profile bio." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
       },
@@ -52,6 +54,9 @@
         "adminUid": { "type": "string", "description": "Creator/admin UID." },
         "inviteCode": { "type": "string", "description": "Active invite code for joining." },
         "memberUids": { "type": "array", "description": "Bounded list (max 50) of approved member UIDs." },
+        "reelsEnabled": { "type": "boolean", "description": "Admin master switch for circle Reels access." },
+        "activeBroadcastReelId": { "type": "string", "description": "Currently synced Watch-Together Reel ID pushed by admin." },
+        "activeBroadcastTitle": { "type": "string", "description": "Display title of the synced Watch-Together Reel." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -65,8 +70,11 @@
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "avatarBase64": { "type": "string", "description": "Optional custom compressed JPEG avatar photo." },
+        "bio": { "type": "string", "description": "Optional short profile bio." },
         "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
         "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REMOVED"] },
+        "canWatchReels": { "type": "boolean", "description": "Whether admin allows this member to access Reels." },
         "inviteCodeUsed": { "type": "string" },
         "publicKeyBase64": { "type": "string", "description": "X.509 RSA-2048 public key encoded in Base64." },
         "keyFingerprint": { "type": "string", "description": "Short SHA-256 fingerprint of public key." },
@@ -100,14 +108,15 @@
         "authorName": { "type": "string" },
         "caption": { "type": "string" },
         "tag": { "type": "string" },
-        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 thumbnail." },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 photo up to ~920 KB base64 (~690 KB binary, within 1 MiB doc limit)." },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
         "likedByUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Auto-expires 10 hours after creation." }
       },
-      "required": ["authorId", "authorName", "caption", "tag", "likesCount", "commentsCount", "likedByUids", "createdAt", "updatedAt"]
+      "required": ["authorId", "authorName", "caption", "tag", "likesCount", "commentsCount", "likedByUids", "createdAt", "updatedAt", "expiresAt"]
     },
     "PostComment": {
       "title": "PostComment",

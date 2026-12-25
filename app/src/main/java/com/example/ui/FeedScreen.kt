@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -68,15 +70,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.ImagePresets
 import com.example.core.UiState
 import com.example.core.decodeBase64Bitmap
 import com.example.core.uriToCompressedBase64
 import com.example.data.Circle
+import com.example.data.CircleMember
 import com.example.data.Post
 import com.example.data.PostComment
 import com.example.data.SnapAuthorGroup
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.SecurityPill
 import com.example.ui.components.formatRelativeTime
 import kotlinx.coroutines.launch
 
@@ -88,6 +93,8 @@ fun FeedScreen(
     circle: Circle,
     currentUserId: String,
     currentUserDisplayName: String,
+    currentUserAvatarBase64: String? = null,
+    membersById: Map<String, CircleMember> = emptyMap(),
     snapGroups: List<SnapAuthorGroup>,
     postsState: UiState<List<Post>>,
     commentsState: UiState<List<PostComment>>,
@@ -96,6 +103,7 @@ fun FeedScreen(
     isBusy: Boolean,
     onAddSnap: () -> Unit,
     onOpenSnapGroup: (SnapAuthorGroup) -> Unit,
+    onOpenMemberProfile: (CircleMember) -> Unit = {},
     onDismissCreateDialog: () -> Unit,
     onCreatePost: (caption: String, tag: String, imageBase64: String?) -> Unit,
     onToggleLike: (String) -> Unit,
@@ -115,6 +123,8 @@ fun FeedScreen(
             StoriesTray(
                 currentUserId = currentUserId,
                 currentUserDisplayName = currentUserDisplayName,
+                currentUserAvatarBase64 = currentUserAvatarBase64,
+                membersById = membersById,
                 groups = snapGroups,
                 onAddSnap = onAddSnap,
                 onOpenGroup = onOpenSnapGroup,
@@ -169,10 +179,14 @@ fun FeedScreen(
                     }
                 } else {
                     items(filtered, key = { it.id }) { post ->
+                        val authorMember = membersById[post.authorId]
                         PostCard(
                             post = post,
+                            authorName = authorMember?.displayName ?: post.authorName,
+                            authorAvatarBase64 = authorMember?.avatarBase64,
                             currentUserId = currentUserId,
                             canDelete = post.authorId == currentUserId || isAdmin,
+                            onAuthorClick = { authorMember?.let(onOpenMemberProfile) },
                             onLike = { onToggleLike(post.id) },
                             onComment = { onOpenComments(post) },
                             onDelete = { onDeletePost(post.id) },
@@ -199,6 +213,7 @@ fun FeedScreen(
         CommentsSheet(
             post = selectedPostForComments,
             commentsState = commentsState,
+            membersById = membersById,
             onDismiss = { onOpenComments(null) },
             onAddComment = { text -> onAddComment(selectedPostForComments.id, text) },
         )
@@ -208,8 +223,11 @@ fun FeedScreen(
 @Composable
 private fun PostCard(
     post: Post,
+    authorName: String,
+    authorAvatarBase64: String?,
     currentUserId: String,
     canDelete: Boolean,
+    onAuthorClick: () -> Unit,
     onLike: () -> Unit,
     onComment: () -> Unit,
     onDelete: () -> Unit,
@@ -233,18 +251,29 @@ private fun PostCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
-            AvatarCircle(name = post.authorName, size = 36.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = post.authorName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onAuthorClick),
+            ) {
+                AvatarCircle(
+                    name = authorName,
+                    size = 36.dp,
+                    avatarBase64 = authorAvatarBase64,
                 )
-                Text(
-                    text = "${post.tag} · ${formatRelativeTime(post.createdAt)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = authorName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Text(
+                        text = "${post.tag} · ${formatRelativeTime(post.createdAt)} · ${post.remainingLabel()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (canDelete) {
                 IconButton(onClick = onDelete) {
@@ -312,7 +341,7 @@ private fun PostCard(
                 Spacer(Modifier.height(3.dp))
             }
             Text(
-                text = "${post.authorName}  ${post.caption}",
+                text = "$authorName  ${post.caption}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -353,13 +382,18 @@ private fun CreatePostDialog(
             photoError = null
             encodingPhoto = true
             scope.launch {
-                val b64 = uriToCompressedBase64(context, uri)
+                val b64 = uriToCompressedBase64(
+                    context = context,
+                    uri = uri,
+                    maxEdgePx = ImagePresets.POST_MAX_EDGE_PX,
+                    maxBytes = ImagePresets.POST_MAX_BYTES,
+                )
                 encodingPhoto = false
                 if (b64 != null) {
                     encodedImage = b64
                 } else {
                     pickedUri = null
-                    photoError = "Could not compress this image. Try another photo."
+                    photoError = "Could not compress under 1 MB limit. Try another photo."
                 }
             }
         }
@@ -370,6 +404,12 @@ private fun CreatePostDialog(
         title = { Text("New Circle Post") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecurityPill(
+                    text = "Auto-deletes after 10h · High-res up to ~1 MB",
+                    icon = Icons.Filled.Schedule,
+                    color = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                )
                 OutlinedTextField(
                     value = caption,
                     onValueChange = { caption = it.take(1000) },
@@ -472,6 +512,7 @@ private fun CreatePostDialog(
 private fun CommentsSheet(
     post: Post,
     commentsState: UiState<List<PostComment>>,
+    membersById: Map<String, CircleMember>,
     onDismiss: () -> Unit,
     onAddComment: (String) -> Unit,
 ) {
@@ -516,12 +557,18 @@ private fun CommentsSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             items(commentsState.data, key = { it.id }) { c ->
+                                val member = membersById[c.authorId]
+                                val name = member?.displayName ?: c.authorName
                                 Row(verticalAlignment = Alignment.Top) {
-                                    AvatarCircle(name = c.authorName, size = 32.dp)
+                                    AvatarCircle(
+                                        name = name,
+                                        size = 32.dp,
+                                        avatarBase64 = member?.avatarBase64,
+                                    )
                                     Spacer(Modifier.width(10.dp))
                                     Column {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(c.authorName, style = MaterialTheme.typography.labelLarge)
+                                            Text(name, style = MaterialTheme.typography.labelLarge)
                                             Text(
                                                 formatRelativeTime(c.createdAt),
                                                 style = MaterialTheme.typography.labelSmall,

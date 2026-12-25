@@ -1,6 +1,6 @@
 {
-  "name": "CampusCircle",
-  "description": "Invite-only college friends community with end-to-end encrypted group chat, social posts, and shared Instagram Reels viewer.",
+  "name": "Loopin",
+  "description": "Private invite-only friends circle with Liquid Glass navigation, encrypted group chat, 24h snaps, 10h posts, and shared Instagram Reels.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

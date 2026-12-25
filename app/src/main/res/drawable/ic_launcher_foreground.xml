@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_campus_logo_1798204291469"
+        android:drawable="@drawable/loopin_app_icon_1798224717739"
         android:gravity="center" />
 </layer-list>

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.UiState
 import com.example.data.Circle
+import com.example.data.CircleMember
 import com.example.data.DecryptedMessageItem
 import com.example.data.InstagramReelClient
 import com.example.data.MessageType
@@ -63,6 +64,7 @@ import com.example.ui.components.formatClockTime
 fun ChatScreen(
     circle: Circle,
     currentUserId: String,
+    membersById: Map<String, CircleMember> = emptyMap(),
     isKeyUnlocked: Boolean,
     messagesState: UiState<List<DecryptedMessageItem>>,
     onSendMessage: (String) -> Unit,
@@ -131,8 +133,11 @@ fun ChatScreen(
                         ) {
                             items(messagesState.data, key = { it.id }) { msg ->
                                 val isMine = msg.senderId == currentUserId
+                                val member = membersById[msg.senderId]
                                 MessageBubble(
                                     message = msg,
+                                    displaySenderName = member?.displayName ?: msg.senderName,
+                                    senderAvatarBase64 = member?.avatarBase64,
                                     isMine = isMine,
                                     canDelete = isMine || isAdmin,
                                     onLongPressDelete = { messageToDelete = msg },
@@ -226,6 +231,8 @@ fun ChatScreen(
 @Composable
 private fun MessageBubble(
     message: DecryptedMessageItem,
+    displaySenderName: String,
+    senderAvatarBase64: String?,
     isMine: Boolean,
     canDelete: Boolean,
     onLongPressDelete: () -> Unit,
@@ -259,7 +266,11 @@ private fun MessageBubble(
         verticalAlignment = Alignment.Bottom,
     ) {
         if (!isMine) {
-            AvatarCircle(name = message.senderName, size = 30.dp)
+            AvatarCircle(
+                name = displaySenderName,
+                size = 30.dp,
+                avatarBase64 = senderAvatarBase64,
+            )
             Spacer(Modifier.width(8.dp))
         }
 
@@ -269,7 +280,7 @@ private fun MessageBubble(
         ) {
             if (!isMine) {
                 Text(
-                    text = message.senderName,
+                    text = displaySenderName,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),

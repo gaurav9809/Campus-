@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +28,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
@@ -43,15 +51,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,27 +89,69 @@ import com.example.ui.components.AvatarCircle
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SecurityPill
 import com.example.ui.components.formatRelativeTime
+import kotlinx.coroutines.launch
+
+fun openPersonalInstagram(context: Context) {
+    val reelsUri = Uri.parse("https://www.instagram.com/reels/")
+    val appIntent = Intent(Intent.ACTION_VIEW, reelsUri).apply {
+        setPackage("com.instagram.android")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(appIntent)
+    } catch (_: ActivityNotFoundException) {
+        val browserIntent = Intent(Intent.ACTION_VIEW, reelsUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(browserIntent) }
+    }
+}
 
 @Composable
 fun ReelsScreen(
     circle: Circle,
     currentUserId: String,
+    isAppCreator: Boolean = false,
+    canWatchReels: Boolean = true,
     reelsState: UiState<List<SharedReel>>,
     commentsState: UiState<List<PostComment>>,
     selectedReelForComments: SharedReel?,
     showShareDialog: Boolean,
+    initialShareUrl: String = "",
     isBusy: Boolean,
     onOpenShareDialog: () -> Unit,
     onDismissShareDialog: () -> Unit,
-    onShareReel: (url: String, note: String, alsoSendToChat: Boolean) -> Unit,
+    onShareReel: (url: String, note: String, alsoSendToChat: Boolean, broadcastLive: Boolean) -> Unit,
     onToggleLike: (String) -> Unit,
     onDeleteReel: (String) -> Unit,
     onOpenComments: (SharedReel?) -> Unit,
     onAddComment: (reelId: String, text: String) -> Unit,
     onDeleteComment: (reelId: String, commentId: String) -> Unit,
+    onBroadcastReel: (SharedReel) -> Unit = {},
+    onStopBroadcast: () -> Unit = {},
 ) {
-    val isAdmin = circle.adminUid == currentUserId
+    val context = LocalContext.current
+    val isAdmin = circle.adminUid == currentUserId || isAppCreator
     val hasToken = InstagramReelClient.hasOfficialAccessToken
+    val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
+
+    if (!accessAllowed) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Filled.Lock,
+                title = "Reels access paused",
+                subtitle = if (!circle.reelsEnabled) {
+                    "The admin has temporarily paused Reels for the circle."
+                } else {
+                    "Ask the admin to allow Reels access for your account."
+                },
+            )
+        }
+        return
+    }
 
     when (reelsState) {
         is UiState.Loading -> {
@@ -122,32 +176,101 @@ fun ReelsScreen(
         is UiState.Success -> {
             val reels = reelsState.data
             if (reels.isEmpty()) {
-                ReelsEmptyState(hasToken = hasToken)
+                ReelsEmptyState(
+                    hasToken = hasToken,
+                    onOpenInstagram = { openPersonalInstagram(context) },
+                )
             } else {
                 // Protect reels tab with FLAG_SECURE while reels are visible on screen
                 ReelWindowProtectionEffect()
 
                 val pagerState = rememberPagerState(pageCount = { reels.size })
+                val scope = rememberCoroutineScope()
+                val liveId = circle.activeBroadcastReelId
+                val liveIndex = remember(liveId, reels) {
+                    if (liveId.isNullOrBlank()) -1 else reels.indexOfFirst { it.id == liveId }
+                }
 
-                VerticalPager(
-                    state = pagerState,
-                    key = { index -> reels[index].id },
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
-                    val reel = reels[page]
-                    val isActivePage = pagerState.currentPage == page
-                    ReelFeedPage(
-                        reel = reel,
-                        pageIndex = page,
-                        totalCount = reels.size,
-                        isActivePage = isActivePage,
-                        currentUserId = currentUserId,
-                        canDelete = reel.sharedByUid == currentUserId || isAdmin,
-                        onLike = { onToggleLike(reel.id) },
-                        onComment = { onOpenComments(reel) },
-                        onShareNew = onOpenShareDialog,
-                        onDelete = { onDeleteReel(reel.id) },
-                    )
+                // Auto-jump to Watch-Together Reel when admin pushes it live
+                LaunchedEffect(liveId, liveIndex) {
+                    if (liveIndex >= 0 && pagerState.currentPage != liveIndex) {
+                        pagerState.animateScrollToPage(liveIndex)
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    if (liveIndex >= 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    scope.launch { pagerState.animateScrollToPage(liveIndex) }
+                                }
+                                .testTag("watch_together_live_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Cast,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Live Watch-Together: ${circle.activeBroadcastTitle ?: "Admin's Reel"}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isAdmin) {
+                                    TextButton(onClick = onStopBroadcast) {
+                                        Text("Stop")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalPager(
+                        state = pagerState,
+                        key = { index -> reels[index].id },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { page ->
+                        val reel = reels[page]
+                        val isActivePage = pagerState.currentPage == page
+                        val isLive = liveId == reel.id
+                        ReelFeedPage(
+                            reel = reel,
+                            pageIndex = page,
+                            totalCount = reels.size,
+                            isActivePage = isActivePage,
+                            isAdmin = isAdmin,
+                            isLiveBroadcast = isLive,
+                            currentUserId = currentUserId,
+                            canDelete = reel.sharedByUid == currentUserId || isAdmin,
+                            onLike = { onToggleLike(reel.id) },
+                            onComment = { onOpenComments(reel) },
+                            onShareNew = onOpenShareDialog,
+                            onOpenInstagram = { openPersonalInstagram(context) },
+                            onToggleBroadcast = {
+                                if (isLive) onStopBroadcast() else onBroadcastReel(reel)
+                            },
+                            onDelete = { onDeleteReel(reel.id) },
+                        )
+                    }
                 }
             }
         }
@@ -155,10 +278,13 @@ fun ReelsScreen(
 
     if (showShareDialog) {
         ShareReelDialog(
+            initialUrl = initialShareUrl,
+            isAdmin = isAdmin,
             isBusy = isBusy,
+            onOpenInstagram = { openPersonalInstagram(context) },
             onDismiss = onDismissShareDialog,
-            onSubmit = { url, note, sendToChat ->
-                onShareReel(url, note, sendToChat)
+            onSubmit = { url, note, sendToChat, broadcastLive ->
+                onShareReel(url, note, sendToChat, broadcastLive)
                 onDismissShareDialog()
             },
         )
@@ -178,7 +304,10 @@ fun ReelsScreen(
 }
 
 @Composable
-private fun ReelsEmptyState(hasToken: Boolean) {
+private fun ReelsEmptyState(
+    hasToken: Boolean,
+    onOpenInstagram: () -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -232,6 +361,46 @@ private fun ReelsEmptyState(hasToken: Boolean) {
             }
         }
 
+        item(key = "open_my_instagram_card") {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Use your own Instagram account",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        text = "Browse Reels in your own Instagram app/browser (private to you — no passwords shared here). Tap Share → Loopin on any Reel to drop it straight into this tab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+                    )
+                    OutlinedButton(
+                        onClick = onOpenInstagram,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("empty_open_instagram_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open My Instagram")
+                    }
+                }
+            }
+        }
+
         if (!hasToken) {
             item(key = "token_notice") {
                 Surface(
@@ -264,7 +433,7 @@ private fun ReelsEmptyState(hasToken: Boolean) {
             EmptyStatePanel(
                 icon = Icons.Filled.AddLink,
                 title = "No reels shared yet",
-                subtitle = "Tap Share Reel to drop a link. Friends swipe through, like, and comment directly inside CampusCircle with downloads blocked.",
+                subtitle = "Tap Share Reel to drop a link. Friends swipe through, like, and comment directly inside Loopin with downloads blocked.",
             )
         }
     }
@@ -276,11 +445,15 @@ private fun ReelFeedPage(
     pageIndex: Int,
     totalCount: Int,
     isActivePage: Boolean,
+    isAdmin: Boolean,
+    isLiveBroadcast: Boolean,
     currentUserId: String,
     canDelete: Boolean,
     onLike: () -> Unit,
     onComment: () -> Unit,
     onShareNew: () -> Unit,
+    onOpenInstagram: () -> Unit,
+    onToggleBroadcast: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val likedByMe = currentUserId in reel.likedByUids
@@ -371,7 +544,7 @@ private fun ReelFeedPage(
                 }
             }
 
-            // Vertical action rail (CampusCircle account Like, Comment, Share Reel, Delete)
+            // Vertical action rail (Loopin account Like, Comment, Share Reel, Delete)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -401,6 +574,24 @@ private fun ReelFeedPage(
                     onClick = onShareNew,
                     testTag = "rail_share_reel_button",
                 )
+                ReelRailButton(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = "IG",
+                    contentDescription = "Open my Instagram app to browse and share reels",
+                    tint = Color.White,
+                    onClick = onOpenInstagram,
+                    testTag = "rail_open_instagram_button",
+                )
+                if (isAdmin) {
+                    ReelRailButton(
+                        icon = Icons.Filled.Cast,
+                        label = if (isLiveBroadcast) "Live" else "Cast",
+                        contentDescription = if (isLiveBroadcast) "Stop showing live to all" else "Show live to everyone",
+                        tint = if (isLiveBroadcast) MaterialTheme.colorScheme.primary else Color.White,
+                        onClick = onToggleBroadcast,
+                        testTag = "rail_broadcast_reel_${reel.id}",
+                    )
+                }
                 if (canDelete) {
                     ReelRailButton(
                         icon = Icons.Filled.DeleteOutline,
@@ -628,23 +819,31 @@ private fun ReelCommentsSheet(
 
 @Composable
 private fun ShareReelDialog(
+    initialUrl: String,
+    isAdmin: Boolean,
     isBusy: Boolean,
+    onOpenInstagram: () -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (url: String, note: String, sendToChat: Boolean) -> Unit,
+    onSubmit: (url: String, note: String, sendToChat: Boolean, broadcastLive: Boolean) -> Unit,
 ) {
-    var url by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     var note by remember { mutableStateOf("") }
     var alsoSendToChat by remember { mutableStateOf(true) }
+    var broadcastLive by remember { mutableStateOf(false) }
 
-    val isValid = remember(url) { InstagramReelClient.parseAndValidateReelUrl(url) != null }
+    val parsedLink = remember(url) { InstagramReelClient.extractReelUrlFromSharedText(url) }
+    val isValid = parsedLink != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Share Instagram Reel") },
+        title = {
+            Text(if (initialUrl.isNotBlank()) "Share Reel from Instagram" else "Share Instagram Reel")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste any public https://www.instagram.com/reel/... link. Friends can watch view-only, like, and comment inside CampusCircle.",
+                    text = "Browse your own Instagram account, tap Share → Loopin on any public Reel, or paste a link below. Friends watch view-only, like, and comment.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -655,6 +854,24 @@ private fun ShareReelDialog(
                     placeholder = { Text("https://www.instagram.com/reel/...") },
                     singleLine = true,
                     isError = url.isNotBlank() && !isValid,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                if (!clipText.isNullOrBlank()) {
+                                    url = InstagramReelClient.extractReelUrlFromSharedText(clipText)?.canonicalUrl
+                                        ?: clipText.trim()
+                                }
+                            },
+                            modifier = Modifier.testTag("paste_reel_url_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "Paste link from clipboard",
+                            )
+                        }
+                    },
                     supportingText = if (url.isNotBlank() && !isValid) {
                         { Text("Use a valid https://instagram.com/reel/... link") }
                     } else null,
@@ -676,7 +893,9 @@ private fun ShareReelDialog(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { alsoSendToChat = !alsoSendToChat },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { alsoSendToChat = !alsoSendToChat },
                 ) {
                     Checkbox(
                         checked = alsoSendToChat,
@@ -687,15 +906,47 @@ private fun ShareReelDialog(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                if (isAdmin) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { broadcastLive = !broadcastLive },
+                    ) {
+                        Checkbox(
+                            checked = broadcastLive,
+                            onCheckedChange = { broadcastLive = it },
+                        )
+                        Text(
+                            text = "Show live to all allowed members (Watch-Together)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onOpenInstagram,
+                    modifier = Modifier.testTag("dialog_open_instagram_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open My Instagram")
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(url, note, alsoSendToChat) },
+                onClick = {
+                    val safeUrl = parsedLink?.canonicalUrl ?: url.trim()
+                    onSubmit(safeUrl, note, alsoSendToChat, broadcastLive)
+                },
                 enabled = isValid && !isBusy,
                 modifier = Modifier.testTag("submit_reel_button"),
             ) {
-                Text("Share")
+                Text(if (isAdmin && broadcastLive) "Share & Broadcast" else "Share")
             }
         },
         dismissButton = {

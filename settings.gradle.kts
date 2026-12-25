@@ -20,6 +20,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CampusCircle"
+rootProject.name = "Loopin"
 
 include(":app")

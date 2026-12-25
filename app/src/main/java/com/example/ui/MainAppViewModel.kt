@@ -19,6 +19,7 @@ import com.example.data.SharedReel
 import com.example.data.Snap
 import com.example.data.SnapAuthorGroup
 import com.example.data.UserMembership
+import com.example.data.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,6 +45,8 @@ class MainAppViewModel(
     val currentUserId: String,
     val currentUserDisplayName: String,
 ) : ViewModel() {
+
+    val isAppCreator: Boolean = repository.isCurrentUserAppCreator()
 
     private val _selectedCircleId = MutableStateFlow<String?>(null)
     val selectedCircleId: StateFlow<String?> = _selectedCircleId.asStateFlow()
@@ -86,6 +89,25 @@ class MainAppViewModel(
         }
         .catch { error -> emit(unwrapToError(error, "Failed to load circles")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val myUserProfile: StateFlow<UserProfile?> = repository.observeMyUserProfile(currentUserId)
+        .catch { error ->
+            if (error is CancellationException && !hasFirestoreCause(error)) throw error
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), null)
+
+    val effectiveDisplayName: StateFlow<String> = myUserProfile
+        .map { it?.displayName?.trim()?.ifBlank { null } ?: currentUserDisplayName }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), currentUserDisplayName)
+
+    val effectiveAvatarBase64: StateFlow<String?> = myUserProfile
+        .map { it?.avatarBase64 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), null)
+
+    val effectiveBio: StateFlow<String> = myUserProfile
+        .map { it?.bio.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), "")
 
     val membershipsState: StateFlow<List<UserMembership>> = repository.observeMyMemberships(currentUserId)
         .catch { error ->
@@ -181,7 +203,16 @@ class MainAppViewModel(
         .flatMapLatest { circle ->
             if (circle == null) flowOf<UiState<List<Post>>>(UiState.Success(emptyList()))
             else repository.observePosts(circle.id, currentUserId)
-                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .map<List<Post>, UiState<List<Post>>> { rawPosts ->
+                    val now = System.currentTimeMillis()
+                    val (expired, active) = rawPosts.partition { it.isExpired(now) }
+                    if (expired.isNotEmpty()) {
+                        viewModelScope.launch {
+                            repository.purgeExpiredPosts(circle.id, expired.map { it.id })
+                        }
+                    }
+                    UiState.Success(active)
+                }
                 .catch { error -> emit(unwrapToError(error, "Failed to load posts")) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
@@ -219,7 +250,7 @@ class MainAppViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Success(emptyList()))
 
-    val snapGroupsState: StateFlow<List<SnapAuthorGroup>> = activeCircle
+    val activeSnapsList: StateFlow<List<Snap>> = activeCircle
         .flatMapLatest { circle ->
             if (circle == null) flowOf(emptyList())
             else repository.observeSnaps(circle.id, currentUserId)
@@ -231,27 +262,33 @@ class MainAppViewModel(
                             repository.purgeExpiredSnaps(circle.id, expired.map { it.id })
                         }
                     }
-                    active
-                        .groupBy { it.authorId }
-                        .map { (authorId, list) ->
-                            val ordered = list.sortedBy { it.createdAt?.seconds ?: 0L }
-                            SnapAuthorGroup(
-                                authorId = authorId,
-                                authorName = ordered.last().authorName,
-                                snaps = ordered,
-                                hasUnseen = ordered.any { currentUserId !in it.viewedByUids },
-                            )
-                        }
-                        .sortedWith(
-                            compareByDescending<SnapAuthorGroup> { it.authorId == currentUserId }
-                                .thenByDescending { it.hasUnseen }
-                                .thenByDescending { it.snaps.lastOrNull()?.createdAt?.seconds ?: 0L }
-                        )
+                    active.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
                     if (error is CancellationException && !hasFirestoreCause(error)) throw error
                     emit(emptyList())
                 }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    val snapGroupsState: StateFlow<List<SnapAuthorGroup>> = activeSnapsList
+        .map { active ->
+            active
+                .groupBy { it.authorId }
+                .map { (authorId, list) ->
+                    val ordered = list.sortedBy { it.createdAt?.seconds ?: 0L }
+                    SnapAuthorGroup(
+                        authorId = authorId,
+                        authorName = ordered.last().authorName,
+                        snaps = ordered,
+                        hasUnseen = ordered.any { currentUserId !in it.viewedByUids },
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<SnapAuthorGroup> { it.authorId == currentUserId }
+                        .thenByDescending { it.hasUnseen }
+                        .thenByDescending { it.snaps.lastOrNull()?.createdAt?.seconds ?: 0L }
+                )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
@@ -272,6 +309,31 @@ class MainAppViewModel(
 
     fun openCircleSwitcher(show: Boolean) {
         _showCircleSwitcher.value = show
+    }
+
+    fun updateMyProfile(
+        displayName: String,
+        bio: String,
+        avatarBase64: String?,
+        clearAvatar: Boolean,
+    ) {
+        val circleIds = (circlesState.value as? UiState.Success)?.data?.map { it.id }.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateMyProfile(
+                displayName = displayName,
+                bio = bio,
+                avatarBase64 = avatarBase64,
+                clearAvatar = clearAvatar,
+                circleIds = circleIds,
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("Profile updated!")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
     }
 
     fun createCircle(name: String, description: String) {
@@ -362,6 +424,49 @@ class MainAppViewModel(
         }
     }
 
+    fun setCircleReelsEnabled(enabled: Boolean) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.setCircleReelsEnabled(circle.id, enabled)
+                .onSuccess {
+                    _events.tryEmit(if (enabled) "Reels enabled for everyone!" else "Reels paused for members.")
+                }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun broadcastReelToAll(reel: SharedReel) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.setBroadcastReel(circle.id, reel.id, reel.title.ifBlank { "Shared Reel" })
+                .onSuccess {
+                    _events.tryEmit("Showing \"${reel.title.ifBlank { "Reel" }}\" live to all allowed members!")
+                }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun stopBroadcastReel() {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.setBroadcastReel(circle.id, null, null)
+                .onSuccess { _events.tryEmit("Stopped Watch-Together broadcast.") }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun setMemberReelsAccess(member: CircleMember, allowed: Boolean) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.setMemberReelsAccess(circle.id, member.userId, allowed)
+                .onSuccess {
+                    val state = if (allowed) "allowed" else "blocked"
+                    _events.tryEmit("${member.displayName} is now $state to watch Reels.")
+                }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
     fun sendMessage(text: String, type: MessageType = MessageType.TEXT) {
         val circle = activeCircle.value ?: return
         val groupKey = _activeGroupKey.value
@@ -370,7 +475,13 @@ class MainAppViewModel(
             return
         }
         viewModelScope.launch {
-            repository.sendEncryptedMessage(circle.id, text, groupKey, type)
+            repository.sendEncryptedMessage(
+                circleId = circle.id,
+                plaintext = text,
+                groupKey = groupKey,
+                messageType = type,
+                senderNameOverride = effectiveDisplayName.value,
+            )
                 .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
         }
     }
@@ -387,10 +498,16 @@ class MainAppViewModel(
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.createPost(circle.id, caption, tag, imageBase64)
+            val res = repository.createPost(
+                circleId = circle.id,
+                caption = caption,
+                tag = tag,
+                imageBase64 = imageBase64,
+                authorNameOverride = effectiveDisplayName.value,
+            )
             _isBusy.value = false
             res.onSuccess {
-                _events.tryEmit("Posted to ${circle.name}!")
+                _events.tryEmit("Posted! Auto-deletes in 10 hours.")
             }.onFailure { err ->
                 _events.tryEmit(friendlyFirestoreMessage(err))
             }
@@ -421,19 +538,38 @@ class MainAppViewModel(
     fun addComment(postId: String, text: String) {
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
-            repository.addComment(circle.id, postId, text)
+            repository.addComment(circle.id, postId, text, authorNameOverride = effectiveDisplayName.value)
                 .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
         }
     }
 
-    fun shareInstagramReel(rawUrl: String, note: String, alsoSendToChat: Boolean) {
+    fun shareInstagramReel(
+        rawUrl: String,
+        note: String,
+        alsoSendToChat: Boolean,
+        broadcastLive: Boolean = false,
+    ) {
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
             val metaRes = InstagramReelClient.fetchMetadata(rawUrl)
             metaRes.onSuccess { metadata ->
-                val saveRes = repository.shareReel(circle.id, metadata, note)
-                saveRes.onSuccess {
+                val saveRes = repository.shareReel(
+                    circleId = circle.id,
+                    metadata = metadata,
+                    captionNote = note,
+                    sharedByNameOverride = effectiveDisplayName.value,
+                )
+                saveRes.onSuccess { reelId ->
+                    val canBroadcast = isAppCreator || circle.adminUid == currentUserId
+                    val broadcasted = if (broadcastLive && canBroadcast) {
+                        repository.setBroadcastReel(
+                            circleId = circle.id,
+                            reelId = reelId,
+                            title = metadata.title.ifBlank { "Shared Reel" },
+                        ).isSuccess
+                    } else false
+
                     if (alsoSendToChat) {
                         val key = _activeGroupKey.value
                         if (key != null) {
@@ -441,13 +577,19 @@ class MainAppViewModel(
                                 if (note.isNotBlank()) append(note.trim()).append("\n")
                                 append(metadata.parsedLink.canonicalUrl)
                             }
-                            repository.sendEncryptedMessage(circle.id, chatMsg, key, MessageType.REEL)
+                            repository.sendEncryptedMessage(
+                                circleId = circle.id,
+                                plaintext = chatMsg,
+                                groupKey = key,
+                                messageType = MessageType.REEL,
+                                senderNameOverride = effectiveDisplayName.value,
+                            )
                         }
                     }
-                    val apiNote = if (metadata.fetchedViaOfficialApi) {
-                        "Reel added via Instagram API!"
-                    } else {
-                        "Reel added! Friends can watch without Insta login."
+                    val apiNote = when {
+                        broadcasted -> "Reel shared & showing live to all allowed members!"
+                        metadata.fetchedViaOfficialApi -> "Reel added via Instagram API!"
+                        else -> "Reel added! Friends can watch without Insta login."
                     }
                     _events.tryEmit(apiNote)
                 }.onFailure { err ->
@@ -488,7 +630,7 @@ class MainAppViewModel(
     fun addReelComment(reelId: String, text: String) {
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
-            repository.addReelComment(circle.id, reelId, text)
+            repository.addReelComment(circle.id, reelId, text, authorNameOverride = effectiveDisplayName.value)
                 .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
         }
     }
@@ -521,7 +663,12 @@ class MainAppViewModel(
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.createSnap(circle.id, imageBase64, caption)
+            val res = repository.createSnap(
+                circleId = circle.id,
+                imageBase64 = imageBase64,
+                caption = caption,
+                authorNameOverride = effectiveDisplayName.value,
+            )
             _isBusy.value = false
             res.onSuccess {
                 _events.tryEmit("Snap posted! It will auto-delete after 24 hours.")

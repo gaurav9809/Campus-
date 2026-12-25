@@ -64,6 +64,23 @@ class CircleRepository(
 
     // ---- User Profile & Memberships ----
 
+    fun isCurrentUserAppCreator(): Boolean =
+        auth.currentUser?.email.equals(APP_ADMIN_EMAIL, ignoreCase = true)
+
+    fun observeMyUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(OperationType.GET, path, userId)
+        )
+    }
+
     suspend fun syncUserProfile(): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val path = "users/$uid"
@@ -84,10 +101,11 @@ class CircleRepository(
                 ).filterValues { it != null }
                 docRef.set(payload).await()
             } else {
+                // Never overwrite a user's customized displayName, avatarBase64, or bio on re-sync.
                 val updates = mutableMapOf<String, Any>(
-                    "displayName" to name,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (existing.getString("displayName").isNullOrBlank()) updates["displayName"] = name
                 if (email != null) updates["email"] = email
                 if (photo != null) updates["photoUrl"] = photo
                 docRef.update(updates).await()
@@ -97,6 +115,61 @@ class CircleRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMyProfile(
+        displayName: String,
+        bio: String,
+        avatarBase64: String?,
+        clearAvatar: Boolean,
+        circleIds: List<String>,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val cleanName = displayName.trim().take(80)
+        val cleanBio = bio.trim().take(200)
+        if (cleanName.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Name cannot be empty."))
+        }
+        if (avatarBase64 != null && avatarBase64.length > 160_000) {
+            return Result.failure(IllegalArgumentException("Avatar photo is too large. Please pick another image."))
+        }
+        val path = "users/$uid"
+        return try {
+            val userUpdates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "bio" to cleanBio,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val memberUpdates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "bio" to cleanBio,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            when {
+                clearAvatar -> {
+                    userUpdates["avatarBase64"] = FieldValue.delete()
+                    memberUpdates["avatarBase64"] = FieldValue.delete()
+                }
+                avatarBase64 != null -> {
+                    userUpdates["avatarBase64"] = avatarBase64
+                    memberUpdates["avatarBase64"] = avatarBase64
+                }
+            }
+            db.collection("users").document(uid).update(userUpdates).await()
+            circleIds.distinct().forEach { circleId ->
+                runCatching {
+                    db.collection("circles").document(circleId)
+                        .collection("members").document(uid)
+                        .update(memberUpdates).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -436,6 +509,71 @@ class CircleRepository(
         }
     }
 
+    suspend fun setCircleReelsEnabled(circleId: String, enabled: Boolean): Result<Unit> {
+        val logPath = "circles/$circleId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId)
+                .update(
+                    mapOf(
+                        "reelsEnabled" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setBroadcastReel(circleId: String, reelId: String?, title: String?): Result<Unit> {
+        val logPath = "circles/$circleId"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (reelId.isNullOrBlank()) {
+                updates["activeBroadcastReelId"] = FieldValue.delete()
+                updates["activeBroadcastTitle"] = FieldValue.delete()
+            } else {
+                updates["activeBroadcastReelId"] = reelId.take(128)
+                updates["activeBroadcastTitle"] = title?.take(200).orEmpty().ifBlank { "Shared Reel" }
+            }
+            db.collection("circles").document(circleId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setMemberReelsAccess(circleId: String, memberUid: String, allowed: Boolean): Result<Unit> {
+        val logPath = "circles/$circleId/members/$memberUid"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId)
+                .collection("members").document(memberUid)
+                .update(
+                    mapOf(
+                        "canWatchReels" to allowed,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
     fun observeInviteCodeDoc(code: String, currentUserId: String): Flow<InviteCodeDoc?> = flow {
         val path = "inviteCodes/$code"
         emitAll(
@@ -484,6 +622,7 @@ class CircleRepository(
         plaintext: String,
         groupKey: SecretKey,
         messageType: MessageType = MessageType.TEXT,
+        senderNameOverride: String? = null,
     ): Result<Unit> {
         val path = "circles/$circleId/messages"
         return try {
@@ -493,9 +632,10 @@ class CircleRepository(
                 "Message must be between 1 and 2000 characters."
             }
             val encrypted = cryptoManager.encryptMessage(trimmed, groupKey)
+            val senderName = senderNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
             val payload = mapOf(
                 "senderId" to uid,
-                "senderName" to displayNameOrFallback(),
+                "senderName" to senderName,
                 "ciphertext" to encrypted.ciphertextBase64,
                 "iv" to encrypted.ivBase64,
                 "messageType" to messageType.name,
@@ -547,6 +687,7 @@ class CircleRepository(
         caption: String,
         tag: String,
         imageBase64: String? = null,
+        authorNameOverride: String? = null,
     ): Result<Unit> {
         val path = "circles/$circleId/posts"
         return try {
@@ -555,11 +696,13 @@ class CircleRepository(
             val cleanTag = tag.trim().take(24).ifBlank { "Campus" }
             require(cleanCaption.length in 1..1000) { "Caption must be 1–1000 characters." }
             if (imageBase64 != null) {
-                require(imageBase64.length <= 300_000) { "Image is too large. Please pick a smaller photo." }
+                require(imageBase64.length <= 920_000) { "Image exceeds the 1 MB Firestore limit. Please pick a smaller photo." }
             }
+            val authorName = authorNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
+            val expiresAt = Timestamp(Date(System.currentTimeMillis() + POST_TTL_MS))
             val payload = mapOf(
                 "authorId" to uid,
-                "authorName" to displayNameOrFallback(),
+                "authorName" to authorName,
                 "caption" to cleanCaption,
                 "tag" to cleanTag,
                 "imageBase64" to imageBase64,
@@ -568,6 +711,7 @@ class CircleRepository(
                 "likedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
+                "expiresAt" to expiresAt,
             ).filterValues { it != null }
             db.collection("circles").document(circleId).collection("posts").document().set(payload).await()
             Result.success(Unit)
@@ -576,6 +720,20 @@ class CircleRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredPosts(circleId: String, expiredPostIds: List<String>) {
+        if (expiredPostIds.isEmpty()) return
+        try {
+            val batch = db.batch()
+            val postsCol = db.collection("circles").document(circleId).collection("posts")
+            expiredPostIds.take(25).forEach { id ->
+                batch.delete(postsCol.document(id))
+            }
+            batch.commit().await()
+        } catch (_: Exception) {
+            // Best-effort opportunistic purge; expired posts are already hidden in UI.
         }
     }
 
@@ -640,12 +798,18 @@ class CircleRepository(
         )
     }
 
-    suspend fun addComment(circleId: String, postId: String, text: String): Result<Unit> {
+    suspend fun addComment(
+        circleId: String,
+        postId: String,
+        text: String,
+        authorNameOverride: String? = null,
+    ): Result<Unit> {
         val path = "circles/$circleId/posts/$postId/comments"
         return try {
             val uid = requireUserId()
             val cleanText = text.trim()
             require(cleanText.length in 1..400) { "Comment must be 1–400 characters." }
+            val authorName = authorNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
 
             val postRef = db.collection("circles").document(circleId).collection("posts").document(postId)
             val commentRef = postRef.collection("comments").document()
@@ -654,7 +818,7 @@ class CircleRepository(
                 commentRef,
                 mapOf(
                     "authorId" to uid,
-                    "authorName" to displayNameOrFallback(),
+                    "authorName" to authorName,
                     "text" to cleanText,
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
@@ -696,14 +860,16 @@ class CircleRepository(
         circleId: String,
         metadata: ReelMetadata,
         captionNote: String,
-    ): Result<Unit> {
+        sharedByNameOverride: String? = null,
+    ): Result<String> {
         val path = "circles/$circleId/reels"
         return try {
             val uid = requireUserId()
             val note = captionNote.trim().take(300).ifBlank { null }
+            val sharedByName = sharedByNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
             val payload = mapOf(
                 "sharedByUid" to uid,
-                "sharedByName" to displayNameOrFallback(),
+                "sharedByName" to sharedByName,
                 "reelUrl" to metadata.parsedLink.canonicalUrl,
                 "shortcode" to metadata.parsedLink.shortcode,
                 "title" to metadata.title.take(200),
@@ -716,8 +882,9 @@ class CircleRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
-            db.collection("circles").document(circleId).collection("reels").document().set(payload).await()
-            Result.success(Unit)
+            val docRef = db.collection("circles").document(circleId).collection("reels").document()
+            docRef.set(payload).await()
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -787,12 +954,18 @@ class CircleRepository(
         )
     }
 
-    suspend fun addReelComment(circleId: String, reelId: String, text: String): Result<Unit> {
+    suspend fun addReelComment(
+        circleId: String,
+        reelId: String,
+        text: String,
+        authorNameOverride: String? = null,
+    ): Result<Unit> {
         val path = "circles/$circleId/reels/$reelId/comments"
         return try {
             val uid = requireUserId()
             val cleanText = text.trim()
             require(cleanText.length in 1..400) { "Comment must be 1–400 characters." }
+            val authorName = authorNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
 
             val reelRef = db.collection("circles").document(circleId).collection("reels").document(reelId)
             val commentRef = reelRef.collection("comments").document()
@@ -801,7 +974,7 @@ class CircleRepository(
                 commentRef,
                 mapOf(
                     "authorId" to uid,
-                    "authorName" to displayNameOrFallback(),
+                    "authorName" to authorName,
                     "text" to cleanText,
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
@@ -871,18 +1044,20 @@ class CircleRepository(
         circleId: String,
         imageBase64: String,
         caption: String?,
+        authorNameOverride: String? = null,
     ): Result<Unit> {
         val path = "circles/$circleId/snaps"
         return try {
             val uid = requireUserId()
-            require(imageBase64.isNotBlank() && imageBase64.length <= 300_000) {
+            require(imageBase64.isNotBlank() && imageBase64.length <= 500_000) {
                 "Snap image is too large. Please pick a smaller photo."
             }
+            val authorName = authorNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
             val cleanCaption = caption?.trim()?.take(180)?.ifBlank { null }
             val expiresAt = Timestamp(Date(System.currentTimeMillis() + SNAP_TTL_MS))
             val payload = mapOf(
                 "authorId" to uid,
-                "authorName" to displayNameOrFallback(),
+                "authorName" to authorName,
                 "imageBase64" to imageBase64,
                 "caption" to cleanCaption,
                 "viewedByUids" to emptyList<String>(),
@@ -959,7 +1134,9 @@ class CircleRepository(
         }
     }
 
-    private companion object {
+    companion object {
+        const val APP_ADMIN_EMAIL = "jangidgaurav184@gmail.com"
+        const val POST_TTL_MS = 10L * 60L * 60L * 1000L
         const val SNAP_TTL_MS = 24L * 60L * 60L * 1000L
     }
 }
