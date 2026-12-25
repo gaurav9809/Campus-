@@ -2,16 +2,17 @@ package com.example.ui
 
 import android.annotation.SuppressLint
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,9 +28,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,14 +45,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -96,12 +108,15 @@ fun ViewOnlyReelWebView(
 ) {
     val parsed = remember(reelUrl) { InstagramReelClient.parseAndValidateReelUrl(reelUrl) }
     val embedUrl = remember(parsed) {
-        parsed?.let { "${InstagramReelClient.buildSafeEmbedUrl(it)}?theme=dark" }
+        parsed?.let { InstagramReelClient.buildSafeEmbedUrl(it) }
     }
     var isPageLoading by remember(embedUrl) { mutableStateOf(true) }
+    var hasCommittedVisible by remember(embedUrl) { mutableStateOf(false) }
+    var pageError by remember(embedUrl) { mutableStateOf<String?>(null) }
+    var reloadKey by remember(embedUrl) { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    DisposableEffect(embedUrl) {
+    DisposableEffect(embedUrl, reloadKey) {
         onDispose {
             webViewRef?.stopLoading()
             webViewRef?.destroy()
@@ -123,76 +138,176 @@ fun ViewOnlyReelWebView(
         return
     }
 
-    Box(modifier = modifier) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    isLongClickable = false
-                    isHapticFeedbackEnabled = false
-                    isVerticalScrollBarEnabled = false
-                    isHorizontalScrollBarEnabled = false
-                    setOnLongClickListener { true }
-                    setDownloadListener { _, _, _, _, _ ->
-                        // View-only mode: downloads are intentionally disabled.
-                    }
-                    settings.apply {
-                        javaScriptEnabled = true // Needed for Instagram's public embed player
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        setSupportMultipleWindows(false)
-                        builtInZoomControls = false
-                        displayZoomControls = false
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                            @Suppress("DEPRECATION")
-                            forceDark = WebSettings.FORCE_DARK_ON
+    Box(modifier = modifier.background(Color.Black)) {
+        key(embedUrl, reloadKey) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        isLongClickable = false
+                        isHapticFeedbackEnabled = false
+                        isVerticalScrollBarEnabled = false
+                        isHorizontalScrollBarEnabled = false
+                        setOnLongClickListener { true }
+                        setDownloadListener { _, _, _, _, _ ->
+                            // View-only mode: downloads are intentionally disabled.
                         }
-                    }
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            // Never leave the app or navigate off Instagram's HTTPS embed hosts.
-                            val target = request?.url?.toString()
-                            if (!InstagramReelClient.isAllowedWebViewUrl(target)) return true
-                            // Block navigating to raw download endpoints or external login pages outside /embed/
-                            val lower = target.orEmpty().lowercase()
-                            if (lower.contains("/accounts/login") || lower.contains("dl=1")) return true
-                            return false
+                        settings.apply {
+                            javaScriptEnabled = true // Needed for Instagram's public embed player
+                            domStorageEnabled = true
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            mediaPlaybackRequiresUserGesture = false
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            setSupportMultipleWindows(false)
+                            javaScriptCanOpenWindowsAutomatically = false
+                            builtInZoomControls = false
+                            displayZoomControls = false
+                            loadWithOverviewMode = true
+                            useWideViewPort = true
+                            userAgentString = buildMobileChromeUserAgent(userAgentString)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                @Suppress("DEPRECATION")
+                                forceDark = WebSettings.FORCE_DARK_ON
+                            }
                         }
+                        webChromeClient = WebChromeClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                // Never leave the app or navigate off Instagram's HTTPS embed hosts.
+                                val target = request?.url?.toString()
+                                if (!InstagramReelClient.isAllowedWebViewUrl(target)) return true
+                                // Block navigating to raw download endpoints or external login pages outside /embed/
+                                val lower = target.orEmpty().lowercase()
+                                if (lower.contains("/accounts/login") || lower.contains("dl=1")) return true
+                                return false
+                            }
 
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            isPageLoading = false
-                            view?.evaluateJavascript(
-                                "try{document.documentElement.style.colorScheme='dark';document.documentElement.style.backgroundColor='#000';document.body.style.backgroundColor='#000';}catch(e){}",
-                                null,
-                            )
-                        }
-                    }
-                    loadUrl(embedUrl)
-                    webViewRef = this
-                }
-            },
-            update = { view ->
-                if (view.url != embedUrl && isPageLoading) {
-                    view.loadUrl(embedUrl)
-                }
-            },
-        )
+                            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                hasCommittedVisible = true
+                                view?.evaluateJavascript(
+                                    "try{document.documentElement.style.colorScheme='dark';}catch(e){}",
+                                    null,
+                                )
+                            }
 
-        if (isPageLoading) {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                isPageLoading = false
+                                hasCommittedVisible = true
+                                view?.evaluateJavascript(
+                                    "try{document.documentElement.style.colorScheme='dark';}catch(e){}",
+                                    null,
+                                )
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    isPageLoading = false
+                                    pageError = "Couldn't load this Reel. Check your connection and retry."
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                webViewRef = null
+                                isPageLoading = false
+                                pageError = "Reel player restarted. Tap Retry to play again."
+                                return true
+                            }
+                        }
+                        loadUrl(embedUrl)
+                        webViewRef = this
+                    }
+                },
+            )
+        }
+
+        if (isPageLoading && pageError == null) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
                     .align(Alignment.TopCenter),
             )
+            if (!hasCommittedVisible) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = "Loading Reel…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (pageError != null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp),
+                    )
+                    Text(
+                        text = pageError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(
+                        onClick = {
+                            pageError = null
+                            isPageLoading = true
+                            hasCommittedVisible = false
+                            reloadKey++
+                        },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
 }

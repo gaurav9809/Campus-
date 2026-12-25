@@ -628,8 +628,10 @@ class CircleRepository(
         return try {
             val uid = requireUserId()
             val trimmed = plaintext.trim()
-            require(trimmed.isNotEmpty() && trimmed.length <= 2000) {
-                "Message must be between 1 and 2000 characters."
+            val maxLen = if (trimmed.startsWith("::LOOPIN_MEDIA::")) 880_000 else 2000
+            require(trimmed.isNotEmpty() && trimmed.length <= maxLen) {
+                if (maxLen > 2000) "GIF or sticker is too large for encrypted chat. Pick a smaller one."
+                else "Message must be between 1 and 2000 characters."
             }
             val encrypted = cryptoManager.encryptMessage(trimmed, groupKey)
             val senderName = senderNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()

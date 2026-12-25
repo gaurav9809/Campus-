@@ -513,6 +513,7 @@ fun MainAppHost(
                                     onSendMessage = { vm.sendMessage(it) },
                                     onDeleteMessage = { vm.deleteMessage(it) },
                                     onOpenReelUrl = { vm.openReelByUrl(it) },
+                                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                                 )
                                 AppTab.PROFILE -> ProfileScreen(
                                     circle = circle,

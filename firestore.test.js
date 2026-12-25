@@ -190,6 +190,30 @@ test("Invite-only join request prevents self-approval; admin approves with wrapp
   );
   await assertSucceeds(bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").get());
 
+  // Large encrypted GIF/sticker payload within 920 KB limit succeeds; oversized payload fails
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_gif_ok").set({
+      senderId: BOB_UID,
+      senderName: "Bob",
+      ciphertext: "A".repeat(850000),
+      iv: "RANDOM_IV_GIF1",
+      messageType: "TEXT",
+      encryptionVersion: 1,
+      createdAt: pastDate(150),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_gif_huge").set({
+      senderId: BOB_UID,
+      senderName: "Bob",
+      ciphertext: "A".repeat(930000),
+      iv: "RANDOM_IV_GIF2",
+      messageType: "TEXT",
+      encryptionVersion: 1,
+      createdAt: pastDate(100),
+    })
+  );
+
   // Outsider Eve is still blocked
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("messages").get());
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).get());

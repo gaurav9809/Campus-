@@ -1,7 +1,14 @@
 package com.example.ui
 
+import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,18 +49,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.example.core.UiState
@@ -67,6 +76,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SecurityPill
 import com.example.ui.components.formatClockTime
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     circle: Circle,
@@ -77,13 +87,58 @@ fun ChatScreen(
     onSendMessage: (String) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onOpenReelUrl: (String) -> Unit,
+    onShowMessage: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isAdmin = circle.adminUid == currentUserId
     var draft by remember { mutableStateOf("") }
     var showStickerGifSheet by remember { mutableStateOf(false) }
+    var isSendingKeyboardMedia by remember { mutableStateOf(false) }
     var messageToDelete by remember { mutableStateOf<DecryptedMessageItem?>(null) }
     val listState = rememberLazyListState()
     val gifImageLoader = rememberGifImageLoader()
+
+    val receiveContentListener = remember(context, isKeyUnlocked) {
+        ReceiveContentListener { transferableContent ->
+            if (!isKeyUnlocked) return@ReceiveContentListener transferableContent
+            if (!transferableContent.hasMediaType(MediaType.Image)) return@ReceiveContentListener transferableContent
+
+            var mediaUri: Uri? = null
+            var mediaMime: String? = null
+            val remaining = transferableContent.consume { item ->
+                val uri = item.uri
+                if (uri != null && mediaUri == null) {
+                    mediaUri = uri
+                    mediaMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                    true
+                } else {
+                    false
+                }
+            }
+            val fallbackLink = transferableContent.platformTransferableContent?.linkUri?.toString()
+            val uriToRead = mediaUri
+            if (uriToRead != null) {
+                scope.launch {
+                    isSendingKeyboardMedia = true
+                    val res = readUriAsChatMediaPayload(context, uriToRead, mediaMime)
+                    isSendingKeyboardMedia = false
+                    res.onSuccess { encoded ->
+                        onSendMessage(encoded)
+                    }.onFailure { err ->
+                        if (isValidHttpsGifUrl(fallbackLink)) {
+                            onSendMessage(encodeGifUrlPayload(fallbackLink!!))
+                        } else {
+                            onShowMessage(err.message ?: "Couldn't send GIF or sticker from keyboard.")
+                        }
+                    }
+                }
+            } else if (isValidHttpsGifUrl(fallbackLink)) {
+                onSendMessage(encodeGifUrlPayload(fallbackLink!!))
+            }
+            remaining
+        }
+    }
 
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
     LaunchedEffect(messages.size) {
@@ -166,68 +221,90 @@ fun ChatScreen(
             tonalElevation = 4.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledIconButton(
-                    onClick = { showStickerGifSheet = true },
-                    enabled = isKeyUnlocked,
-                    shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("chat_sticker_gif_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEmotions,
-                        contentDescription = "Send sticker or GIF",
-                    )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isSendingKeyboardMedia) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = "Encrypting & sending GIF/sticker…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it.take(2000) },
-                    placeholder = { Text("Encrypted message…") },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    ),
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("chat_message_input"),
-                )
-                FilledIconButton(
-                    onClick = {
-                        val toSend = draft.trim()
-                        if (toSend.isNotEmpty()) {
-                            onSendMessage(toSend)
-                            draft = ""
-                        }
-                    },
-                    enabled = draft.isNotBlank() && isKeyUnlocked,
-                    shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .size(50.dp)
-                        .testTag("chat_send_button"),
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send encrypted message",
+                    FilledIconButton(
+                        onClick = { showStickerGifSheet = true },
+                        enabled = isKeyUnlocked,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_sticker_gif_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.EmojiEmotions,
+                            contentDescription = "Send sticker or GIF",
+                        )
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(2000) },
+                        placeholder = { Text("Message, GIF or sticker…") },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .contentReceiver(receiveContentListener)
+                            .testTag("chat_message_input"),
                     )
+                    FilledIconButton(
+                        onClick = {
+                            val toSend = draft.trim()
+                            if (toSend.isNotEmpty()) {
+                                onSendMessage(toSend)
+                                draft = ""
+                            }
+                        },
+                        enabled = draft.isNotBlank() && isKeyUnlocked,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("chat_send_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send encrypted message",
+                        )
+                    }
                 }
             }
         }
@@ -241,6 +318,10 @@ fun ChatScreen(
             onSendGif = { url, caption ->
                 onSendMessage(encodeGifUrlPayload(url, caption))
             },
+            onSendMediaPayload = { encoded ->
+                onSendMessage(encoded)
+            },
+            onShowMessage = onShowMessage,
             onDismiss = { showStickerGifSheet = false },
         )
     }
@@ -300,6 +381,9 @@ private fun MessageBubble(
     }
     val gifPayload = remember(message.plaintext) {
         parseGifUrlPayload(message.plaintext)
+    }
+    val mediaPayload = remember(message.plaintext) {
+        parseMediaBytesPayload(message.plaintext)
     }
     val extractedReelUrl = remember(message.plaintext) {
         val text = message.plaintext ?: return@remember null
@@ -380,6 +464,65 @@ private fun MessageBubble(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            } else if (message.decryptedSuccessfully && mediaPayload != null) {
+                val isGifMedia = mediaPayload.mimeType == "image/gif"
+                val isStickerMedia = mediaPayload.mimeType == "image/png" || mediaPayload.mimeType == "image/webp"
+                Surface(
+                    shape = bubbleShape,
+                    color = if (isStickerMedia) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f) else bubbleColor,
+                    modifier = Modifier
+                        .clip(bubbleShape)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { if (canDelete) onLongPressDelete() },
+                        ),
+                ) {
+                    Column(modifier = if (isStickerMedia) Modifier.padding(6.dp) else Modifier) {
+                        AsyncImage(
+                            model = mediaPayload.bytes,
+                            imageLoader = gifImageLoader,
+                            contentDescription = if (isGifMedia) "Encrypted animated GIF" else "Encrypted sticker",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isStickerMedia) 170.dp else 200.dp)
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = when {
+                                    isGifMedia -> "GIF"
+                                    isStickerMedia -> "STICKER"
+                                    else -> "PHOTO"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "End-to-end encrypted",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(10.dp),
+                                )
+                                Text(
+                                    text = formatClockTime(message.createdAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

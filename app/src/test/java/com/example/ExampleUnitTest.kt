@@ -57,4 +57,30 @@ class ExampleUnitTest {
     assertFalse(com.example.ui.isValidHttpsGifUrl("http://media.giphy.com/media/123/giphy.gif"))
     assertFalse(com.example.ui.isValidHttpsGifUrl("https://evil.example.com/page.html"))
   }
+
+  @Test
+  fun buildMobileChromeUserAgent_stripsWebViewMarker() {
+    val raw = "Mozilla/5.0 (Linux; Android 14; CPH2581 Build/UKQ1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36"
+    val cleaned = com.example.ui.buildMobileChromeUserAgent(raw)
+    assertFalse(cleaned.contains("; wv)"))
+    assertFalse(cleaned.contains("Version/4.0"))
+    assertTrue(cleaned.contains("Chrome/126.0.6478.122"))
+  }
+
+  @Test
+  fun chatMediaPayload_validatesMimeAndMagicBytes() {
+    val gifHeader = "GIF89a\u0001\u0000".toByteArray(Charsets.US_ASCII)
+    assertEquals("image/gif", com.example.ui.detectImageMimeFromMagicBytes(gifHeader))
+
+    val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    assertEquals("image/png", com.example.ui.detectImageMimeFromMagicBytes(pngHeader))
+
+    val webpHeader = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.US_ASCII)
+    assertEquals("image/webp", com.example.ui.detectImageMimeFromMagicBytes(webpHeader))
+
+    val encoded = com.example.ui.encodeMediaBytesPayload("image/gif", "R0lGODlh")
+    assertEquals("::LOOPIN_MEDIA::image/gif::R0lGODlh", encoded)
+    assertNull(com.example.ui.encodeMediaBytesPayload("text/html", "PHNjcmlwdD4="))
+    assertNull(com.example.ui.encodeMediaBytesPayload("image/gif", ""))
+  }
 }

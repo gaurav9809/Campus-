@@ -120,7 +120,7 @@ service cloud.firestore {
     function isValidEncryptedMessage(data) {
       return data.senderId is string && data.senderId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
-             data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 8000 &&
+             data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 920000 &&
              data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64 &&
              data.messageType in ['TEXT', 'REEL'] &&
              data.encryptionVersion is int && data.encryptionVersion == 1 &&

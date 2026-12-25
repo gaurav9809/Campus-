@@ -3,8 +3,14 @@ package com.example.ui
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,10 +75,25 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.net.URI
+import kotlin.math.max
 
 private const val STICKER_PREFIX = "::LOOPIN_STICKER::"
 private const val GIF_PREFIX = "::LOOPIN_GIF::"
+const val CHAT_MEDIA_PREFIX = "::LOOPIN_MEDIA::"
+const val MAX_CHAT_MEDIA_RAW_BYTES = 650_000
+private const val MAX_CHAT_MEDIA_STATIC_BYTES = 520_000
+private const val MAX_CHAT_MEDIA_EDGE_PX = 640
+private val ALLOWED_CHAT_MEDIA_MIMES = setOf("image/gif", "image/webp", "image/png", "image/jpeg")
+
+data class DecodedMediaMessage(
+    val mimeType: String,
+    val bytes: ByteArray,
+)
 
 data class ChatStickerItem(
     val id: String,
@@ -180,6 +202,180 @@ fun parseGifUrlPayload(plaintext: String?): DecodedGifMessage? {
     return DecodedGifMessage(url = url, caption = cap)
 }
 
+fun detectImageMimeFromMagicBytes(bytes: ByteArray): String? {
+    if (bytes.size >= 6) {
+        val header6 = String(bytes, 0, 6, Charsets.US_ASCII)
+        if (header6 == "GIF87a" || header6 == "GIF89a") return "image/gif"
+    }
+    if (bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte()
+    ) {
+        return "image/png"
+    }
+    if (bytes.size >= 12 &&
+        String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+        String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP"
+    ) {
+        return "image/webp"
+    }
+    if (bytes.size >= 3 &&
+        bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() &&
+        bytes[2] == 0xFF.toByte()
+    ) {
+        return "image/jpeg"
+    }
+    return null
+}
+
+fun encodeMediaBytesPayload(mimeType: String, base64Data: String): String? {
+    val cleanMime = mimeType.trim().lowercase()
+    if (cleanMime !in ALLOWED_CHAT_MEDIA_MIMES) return null
+    val cleanB64 = base64Data.trim()
+    if (cleanB64.isEmpty() || cleanB64.length > 875_000) return null
+    return "$CHAT_MEDIA_PREFIX$cleanMime::$cleanB64"
+}
+
+fun parseMediaBytesPayload(plaintext: String?): DecodedMediaMessage? {
+    if (plaintext == null || !plaintext.startsWith(CHAT_MEDIA_PREFIX)) return null
+    val body = plaintext.removePrefix(CHAT_MEDIA_PREFIX)
+    val splitIdx = body.indexOf("::")
+    if (splitIdx <= 0) return null
+    val mime = body.substring(0, splitIdx).trim().lowercase()
+    if (mime !in ALLOWED_CHAT_MEDIA_MIMES) return null
+    val b64 = body.substring(splitIdx + 2).trim()
+    if (b64.isEmpty()) return null
+    return try {
+        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        if (bytes.isEmpty()) null else DecodedMediaMessage(mimeType = mime, bytes = bytes)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Reads a GIF/sticker/image content:// URI from Gboard, Samsung Keyboard, or the Photo Picker
+ * into an encrypted-ready Base64 payload that fits safely within Firestore's 1 MiB document limit.
+ */
+suspend fun readUriAsChatMediaPayload(
+    context: Context,
+    uri: Uri,
+    declaredMime: String? = null,
+): Result<String> = withContext(Dispatchers.IO) {
+    try {
+        val resolver = context.contentResolver
+        val rawBytes = resolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                // Cap read at 4 MB so oversized files cannot cause OOM
+                if (total > 4 * 1024 * 1024) {
+                    return@withContext Result.failure(
+                        IllegalArgumentException("That GIF or sticker is too large (over 4 MB). Pick a smaller one.")
+                    )
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: return@withContext Result.failure(
+            IllegalArgumentException("Couldn't read that keyboard GIF or sticker.")
+        )
+
+        if (rawBytes.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Empty GIF or sticker file."))
+        }
+
+        val resolvedMime = detectImageMimeFromMagicBytes(rawBytes)
+            ?: declaredMime?.lowercase()?.takeIf { it in ALLOWED_CHAT_MEDIA_MIMES }
+            ?: resolver.getType(uri)?.lowercase()?.takeIf { it in ALLOWED_CHAT_MEDIA_MIMES }
+            ?: return@withContext Result.failure(
+                IllegalArgumentException("Unsupported image format. Send a GIF, WebP, PNG, or JPEG.")
+            )
+
+        // Preserve animated GIFs / WebPs and crisp transparent PNG stickers untouched when within budget
+        if (rawBytes.size <= MAX_CHAT_MEDIA_RAW_BYTES) {
+            val encoded = encodeMediaBytesPayload(resolvedMime, Base64.encodeToString(rawBytes, Base64.NO_WRAP))
+                ?: return@withContext Result.failure(IllegalArgumentException("GIF or sticker exceeds encrypted chat limit."))
+            return@withContext Result.success(encoded)
+        }
+
+        // Animated GIFs cannot be recompressed via BitmapFactory without losing animation
+        if (resolvedMime == "image/gif") {
+            return@withContext Result.failure(
+                IllegalArgumentException("GIF is too large for encrypted chat (>650 KB). Try a shorter GIF or paste its link.")
+            )
+        }
+
+        // Downscale oversized static stickers/photos (WebP/PNG/JPEG) cleanly while keeping transparency when supported
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        val longest = max(bounds.outWidth, bounds.outHeight)
+        if (longest <= 0) {
+            return@withContext Result.failure(IllegalArgumentException("Couldn't decode sticker image."))
+        }
+        var sampleSize = 1
+        while (longest / sampleSize > MAX_CHAT_MEDIA_EDGE_PX * 2) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            rawBytes,
+            0,
+            rawBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize },
+        ) ?: return@withContext Result.failure(IllegalArgumentException("Couldn't decode sticker image."))
+
+        val scaled = if (max(decoded.width, decoded.height) > MAX_CHAT_MEDIA_EDGE_PX) {
+            val ratio = MAX_CHAT_MEDIA_EDGE_PX.toFloat() / max(decoded.width, decoded.height).toFloat()
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * ratio).toInt().coerceAtLeast(1),
+                (decoded.height * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            decoded
+        }
+
+        val format = if (resolvedMime == "image/jpeg") {
+            Bitmap.CompressFormat.JPEG
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val outputMime = if (resolvedMime == "image/jpeg") "image/jpeg" else "image/webp"
+
+        val out = ByteArrayOutputStream()
+        var quality = 88
+        do {
+            out.reset()
+            scaled.compress(format, quality, out)
+            quality -= 10
+        } while (out.size() > MAX_CHAT_MEDIA_STATIC_BYTES && quality >= 30)
+
+        if (scaled !== decoded) decoded.recycle()
+        scaled.recycle()
+
+        val finalBytes = out.toByteArray()
+        if (finalBytes.size > MAX_CHAT_MEDIA_RAW_BYTES) {
+            return@withContext Result.failure(IllegalArgumentException("Sticker is still too large after compressing."))
+        }
+        val encoded = encodeMediaBytesPayload(outputMime, Base64.encodeToString(finalBytes, Base64.NO_WRAP))
+            ?: return@withContext Result.failure(IllegalArgumentException("Sticker exceeds encrypted chat limit."))
+        Result.success(encoded)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
 @Composable
 fun rememberGifImageLoader(): ImageLoader {
     val context = LocalContext.current
@@ -206,9 +402,12 @@ private enum class MediaPickerTab(val label: String) {
 fun StickerGifPickerSheet(
     onSendSticker: (ChatStickerItem) -> Unit,
     onSendGif: (url: String, caption: String) -> Unit,
+    onSendMediaPayload: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val gifImageLoader = rememberGifImageLoader()
 
@@ -216,6 +415,25 @@ fun StickerGifPickerSheet(
     var selectedPack by remember { mutableStateOf(STICKER_PACKS.keys.first()) }
     var gifUrl by remember { mutableStateOf("") }
     var gifCaption by remember { mutableStateOf("") }
+    var isProcessingPick by remember { mutableStateOf(false) }
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingPick = true
+                val res = readUriAsChatMediaPayload(context, uri)
+                isProcessingPick = false
+                res.onSuccess { encoded ->
+                    onSendMediaPayload(encoded)
+                    onDismiss()
+                }.onFailure { err ->
+                    onShowMessage(err.message ?: "Couldn't load that GIF or sticker.")
+                }
+            }
+        }
+    }
 
     val isGifValid = remember(gifUrl) { isValidHttpsGifUrl(gifUrl) }
 
@@ -378,10 +596,28 @@ fun StickerGifPickerSheet(
 
                 MediaPickerTab.GIFS -> {
                     Text(
-                        text = "Paste any direct HTTPS .gif / Giphy / Tenor link to send an animated GIF securely in encrypted chat.",
+                        text = "Tip: You can send Tenor GIFs & stickers straight from Gboard / Google Keyboard inside the chat box — or pick a GIF below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    Button(
+                        onClick = {
+                            mediaPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isProcessingPick,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("pick_device_gif_button"),
+                    ) {
+                        Icon(Icons.Filled.GifBox, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isProcessingPick) "Encrypting…" else "Pick GIF / Sticker from Phone")
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
