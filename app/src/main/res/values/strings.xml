@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">CampusCircle</string>
+    <string name="tagline">Private, encrypted hangout for your college squad</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="tab_chat">Chat</string>
+    <string name="tab_feed">Feed</string>
+    <string name="tab_reels">Reels</string>
+    <string name="tab_circle">Circle</string>
+    <string name="e2e_badge">End-to-End Encrypted</string>
+    <string name="invite_only_badge">Invite-Only</string>
+    <string name="no_login_reels_badge">No Insta Login</string>
+    <string name="create_circle">Create Circle</string>
+    <string name="join_circle">Join with Invite Code</string>
+    <string name="send_message_hint">Message your circle…</string>
+    <string name="new_post">New Post</string>
+    <string name="share_reel">Share Reel</string>
+    <string name="pending_approval_title">Waiting for admin approval</string>
+    <string name="pending_approval_body">Once the circle admin approves you, your device automatically receives the encrypted group key.</string>
+    <string name="api_token_missing_hint">Add INSTAGRAM_ACCESS_TOKEN in AI Studio Secrets for official Meta oEmbed metadata. Public Reel links still play below without an Instagram login.</string>
+</resources>

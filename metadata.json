@@ -1,0 +1,6 @@
+{
+  "name": "CampusCircle",
+  "description": "Invite-only college friends community with end-to-end encrypted group chat, social posts, and shared Instagram Reels viewer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

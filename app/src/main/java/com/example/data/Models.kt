@@ -1,0 +1,172 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class MemberRole {
+    ADMIN, MEMBER;
+
+    companion object {
+        fun fromRaw(raw: String?): MemberRole =
+            entries.firstOrNull { it.name == raw } ?: MEMBER
+    }
+}
+
+enum class MemberStatus {
+    PENDING, APPROVED, REMOVED;
+
+    companion object {
+        fun fromRaw(raw: String?): MemberStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class MessageType {
+    TEXT, REEL;
+
+    companion object {
+        fun fromRaw(raw: String?): MessageType =
+            entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val photoUrl: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserMembership(
+    @DocumentId val id: String = "",
+    val circleId: String = "",
+    val circleName: String = "",
+    val role: String = MemberRole.MEMBER.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InviteCodeDoc(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val circleId: String = "",
+    val circleName: String = "",
+    val adminUid: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Circle(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val adminUid: String = "",
+    val inviteCode: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CircleMember(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val photoUrl: String? = null,
+    val role: String = MemberRole.MEMBER.name,
+    val status: String = MemberStatus.PENDING.name,
+    val inviteCodeUsed: String? = null,
+    val publicKeyBase64: String = "",
+    val keyFingerprint: String = "",
+    val wrappedGroupKeyBase64: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedRole: MemberRole get() = MemberRole.fromRaw(role)
+    val parsedStatus: MemberStatus get() = MemberStatus.fromRaw(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class EncryptedMessage(
+    @DocumentId val id: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val ciphertext: String = "",
+    val iv: String = "",
+    val messageType: String = MessageType.TEXT.name,
+    val encryptionVersion: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+    val parsedType: MessageType get() = MessageType.fromRaw(messageType)
+}
+
+data class DecryptedMessageItem(
+    val id: String,
+    val senderId: String,
+    val senderName: String,
+    val plaintext: String?,
+    val messageType: MessageType,
+    val createdAt: Timestamp?,
+    val decryptedSuccessfully: Boolean,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Post(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val caption: String = "",
+    val tag: String = "Campus",
+    val imageBase64: String? = null,
+    val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
+    val likedByUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostComment(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SharedReel(
+    @DocumentId val id: String = "",
+    val sharedByUid: String = "",
+    val sharedByName: String = "",
+    val reelUrl: String = "",
+    val shortcode: String = "",
+    val title: String = "",
+    val authorHandle: String = "",
+    val thumbnailUrl: String? = null,
+    val captionNote: String? = null,
+    val likesCount: Long = 0L,
+    val likedByUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)

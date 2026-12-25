@@ -1,0 +1,462 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.UiState
+import com.example.core.friendlyFirestoreMessage
+import com.example.data.Circle
+import com.example.data.CircleMember
+import com.example.data.CircleRepository
+import com.example.data.DecryptedMessageItem
+import com.example.data.InstagramReelClient
+import com.example.data.InviteCodeDoc
+import com.example.data.MemberStatus
+import com.example.data.MessageType
+import com.example.data.Post
+import com.example.data.PostComment
+import com.example.data.SharedReel
+import com.example.data.UserMembership
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.crypto.SecretKey
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainAppViewModel(
+    private val repository: CircleRepository,
+    val currentUserId: String,
+    val currentUserDisplayName: String,
+) : ViewModel() {
+
+    private val _selectedCircleId = MutableStateFlow<String?>(null)
+    val selectedCircleId: StateFlow<String?> = _selectedCircleId.asStateFlow()
+
+    private val _showCircleSwitcher = MutableStateFlow(false)
+    val showCircleSwitcher: StateFlow<Boolean> = _showCircleSwitcher.asStateFlow()
+
+    private val _activeGroupKey = MutableStateFlow<SecretKey?>(null)
+    val activeGroupKey: StateFlow<SecretKey?> = _activeGroupKey.asStateFlow()
+
+    private val _deviceFingerprint = MutableStateFlow("")
+    val deviceFingerprint: StateFlow<String> = _deviceFingerprint.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _selectedPostForComments = MutableStateFlow<Post?>(null)
+    val selectedPostForComments: StateFlow<Post?> = _selectedPostForComments.asStateFlow()
+
+    private val _activeReelForPlayer = MutableStateFlow<SharedReel?>(null)
+    val activeReelForPlayer: StateFlow<SharedReel?> = _activeReelForPlayer.asStateFlow()
+
+    val circlesState: StateFlow<UiState<List<Circle>>> = repository.observeMyCircles(currentUserId)
+        .map<List<Circle>, UiState<List<Circle>>> { circles ->
+            if (_selectedCircleId.value == null && circles.isNotEmpty()) {
+                _selectedCircleId.value = circles.first().id
+            } else if (_selectedCircleId.value != null && circles.none { it.id == _selectedCircleId.value }) {
+                _selectedCircleId.value = circles.firstOrNull()?.id
+            }
+            UiState.Success(circles)
+        }
+        .catch { error -> emit(unwrapToError(error, "Failed to load circles")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val membershipsState: StateFlow<List<UserMembership>> = repository.observeMyMemberships(currentUserId)
+        .catch { error ->
+            if (error is CancellationException && !hasFirestoreCause(error)) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    val activeCircle: StateFlow<Circle?> = combine(circlesState, _selectedCircleId) { state, selectedId ->
+        val list = (state as? UiState.Success)?.data.orEmpty()
+        list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), null)
+
+    val membersState: StateFlow<UiState<List<CircleMember>>> = activeCircle
+        .flatMapLatest { circle ->
+            if (circle == null) {
+                flowOf<UiState<List<CircleMember>>>(UiState.Success(emptyList()))
+            } else {
+                repository.observeCircleMembers(circle.id, currentUserId)
+                    .map<List<CircleMember>, UiState<List<CircleMember>>> { members ->
+                        // Automatically unwrap E2E group key from my own approved member doc
+                        val me = members.firstOrNull { it.userId == currentUserId }
+                        val wrapped = me?.wrappedGroupKeyBase64
+                        if (!wrapped.isNullOrBlank()) {
+                            val cached = repository.cryptoManager.getCachedCircleKey(circle.id)
+                            if (cached != null) {
+                                _activeGroupKey.value = cached
+                            } else {
+                                val unwrapped = repository.cryptoManager.unwrapGroupKey(currentUserId, wrapped)
+                                if (unwrapped != null) {
+                                    repository.cryptoManager.cacheCircleKey(circle.id, unwrapped)
+                                    _activeGroupKey.value = unwrapped
+                                } else {
+                                    _activeGroupKey.value = null
+                                }
+                            }
+                        } else {
+                            _activeGroupKey.value = repository.cryptoManager.getCachedCircleKey(circle.id)
+                        }
+                        UiState.Success(members)
+                    }
+                    .catch { error -> emit(unwrapToError(error, "Failed to load members")) }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val inviteCodeDoc: StateFlow<InviteCodeDoc?> = activeCircle
+        .flatMapLatest { circle ->
+            if (circle == null) flowOf(null)
+            else repository.observeInviteCodeDoc(circle.inviteCode, currentUserId)
+                .catch { error ->
+                    if (error is CancellationException && !hasFirestoreCause(error)) throw error
+                    emit(null)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), null)
+
+    val messagesState: StateFlow<UiState<List<DecryptedMessageItem>>> = combine(
+        activeCircle.flatMapLatest { circle ->
+            if (circle == null) flowOf<UiState<List<com.example.data.EncryptedMessage>>>(UiState.Success(emptyList()))
+            else repository.observeEncryptedMessages(circle.id, currentUserId)
+                .map<List<com.example.data.EncryptedMessage>, UiState<List<com.example.data.EncryptedMessage>>> {
+                    UiState.Success(it)
+                }
+                .catch { error -> emit(unwrapToError(error, "Failed to load encrypted chat")) }
+        },
+        _activeGroupKey
+    ) { msgState, groupKey ->
+        when (msgState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> msgState
+            is UiState.Success -> {
+                val decrypted = msgState.data.map { enc ->
+                    val plain = if (groupKey != null) {
+                        repository.cryptoManager.decryptMessage(enc.ciphertext, enc.iv, groupKey)
+                    } else null
+                    DecryptedMessageItem(
+                        id = enc.id,
+                        senderId = enc.senderId,
+                        senderName = enc.senderName,
+                        plaintext = plain,
+                        messageType = enc.parsedType,
+                        createdAt = enc.createdAt,
+                        decryptedSuccessfully = plain != null,
+                    )
+                }
+                UiState.Success(decrypted)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val postsState: StateFlow<UiState<List<Post>>> = activeCircle
+        .flatMapLatest { circle ->
+            if (circle == null) flowOf<UiState<List<Post>>>(UiState.Success(emptyList()))
+            else repository.observePosts(circle.id, currentUserId)
+                .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapToError(error, "Failed to load posts")) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val commentsState: StateFlow<UiState<List<PostComment>>> = combine(activeCircle, _selectedPostForComments) { circle, post ->
+        circle?.id to post?.id
+    }.flatMapLatest { (circleId, postId) ->
+        if (circleId == null || postId == null) {
+            flowOf<UiState<List<PostComment>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeComments(circleId, postId, currentUserId)
+                .map<List<PostComment>, UiState<List<PostComment>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapToError(error, "Failed to load comments")) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Success(emptyList()))
+
+    val reelsState: StateFlow<UiState<List<SharedReel>>> = activeCircle
+        .flatMapLatest { circle ->
+            if (circle == null) flowOf<UiState<List<SharedReel>>>(UiState.Success(emptyList()))
+            else repository.observeReels(circle.id, currentUserId)
+                .map<List<SharedReel>, UiState<List<SharedReel>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapToError(error, "Failed to load reels")) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                _deviceFingerprint.value = repository.cryptoManager.getOrCreateDeviceKeyInfo(currentUserId).fingerprint
+            }
+            repository.syncUserProfile()
+        }
+    }
+
+    fun selectCircle(circleId: String) {
+        _selectedCircleId.value = circleId
+        _activeGroupKey.value = repository.cryptoManager.getCachedCircleKey(circleId)
+        _showCircleSwitcher.value = false
+    }
+
+    fun openCircleSwitcher(show: Boolean) {
+        _showCircleSwitcher.value = show
+    }
+
+    fun createCircle(name: String, description: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createCircle(name, description)
+            _isBusy.value = false
+            res.onSuccess { circle ->
+                _selectedCircleId.value = circle.id
+                _activeGroupKey.value = repository.cryptoManager.getCachedCircleKey(circle.id)
+                _showCircleSwitcher.value = false
+                _events.tryEmit("Circle \"${circle.name}\" created! Invite code: ${circle.inviteCode}")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun joinWithInviteCode(code: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.requestToJoinWithCode(code)
+            _isBusy.value = false
+            res.onSuccess { circleName ->
+                _events.tryEmit("Request sent to \"$circleName\". Ask the admin to approve you.")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun approveMember(member: CircleMember) {
+        val circle = activeCircle.value ?: return
+        val groupKey = _activeGroupKey.value
+        if (groupKey == null) {
+            _events.tryEmit("Group encryption key not unlocked on this device.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.approveMember(circle.id, member, groupKey)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("${member.displayName} approved with encrypted group key.")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun removeOrDeclineMember(member: CircleMember) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.removeOrDeclineMember(circle.id, member.userId)
+            _isBusy.value = false
+            res.onSuccess {
+                val action = if (member.parsedStatus == MemberStatus.PENDING) "declined" else "removed"
+                _events.tryEmit("${member.displayName} $action.")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun rotateInviteCode() {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.rotateInviteCode(circle)
+            _isBusy.value = false
+            res.onSuccess { newCode ->
+                _events.tryEmit("New invite code: $newCode (old code deactivated)")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun toggleInviteActive(active: Boolean) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.toggleInviteActive(circle.inviteCode, active)
+                .onSuccess {
+                    _events.tryEmit(if (active) "Invite code enabled" else "Invite code paused")
+                }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun sendMessage(text: String, type: MessageType = MessageType.TEXT) {
+        val circle = activeCircle.value ?: return
+        val groupKey = _activeGroupKey.value
+        if (groupKey == null) {
+            _events.tryEmit("Waiting for encryption key before sending messages.")
+            return
+        }
+        viewModelScope.launch {
+            repository.sendEncryptedMessage(circle.id, text, groupKey, type)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.deleteMessage(circle.id, messageId)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun createPost(caption: String, tag: String, imageBase64: String?) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createPost(circle.id, caption, tag, imageBase64)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("Posted to ${circle.name}!")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun togglePostLike(postId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.togglePostLike(circle.id, postId)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun deletePost(postId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.deletePost(circle.id, postId)
+                .onSuccess { _events.tryEmit("Post deleted") }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun openComments(post: Post?) {
+        _selectedPostForComments.value = post
+    }
+
+    fun addComment(postId: String, text: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.addComment(circle.id, postId, text)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun shareInstagramReel(rawUrl: String, note: String, alsoSendToChat: Boolean) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val metaRes = InstagramReelClient.fetchMetadata(rawUrl)
+            metaRes.onSuccess { metadata ->
+                val saveRes = repository.shareReel(circle.id, metadata, note)
+                saveRes.onSuccess {
+                    if (alsoSendToChat) {
+                        val key = _activeGroupKey.value
+                        if (key != null) {
+                            val chatMsg = buildString {
+                                if (note.isNotBlank()) append(note.trim()).append("\n")
+                                append(metadata.parsedLink.canonicalUrl)
+                            }
+                            repository.sendEncryptedMessage(circle.id, chatMsg, key, MessageType.REEL)
+                        }
+                    }
+                    val apiNote = if (metadata.fetchedViaOfficialApi) {
+                        "Reel added via Instagram API!"
+                    } else {
+                        "Reel added! Friends can watch without Insta login."
+                    }
+                    _events.tryEmit(apiNote)
+                }.onFailure { err ->
+                    _events.tryEmit(friendlyFirestoreMessage(err))
+                }
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Invalid Instagram Reel link")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun toggleReelLike(reelId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.toggleReelLike(circle.id, reelId)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun deleteReel(reelId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.deleteReel(circle.id, reelId)
+                .onSuccess { _events.tryEmit("Reel removed") }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun openReelPlayer(reel: SharedReel?) {
+        _activeReelForPlayer.value = reel
+    }
+
+    fun openReelByUrl(url: String) {
+        val parsed = InstagramReelClient.parseAndValidateReelUrl(url) ?: return
+        _activeReelForPlayer.value = SharedReel(
+            id = parsed.shortcode,
+            reelUrl = parsed.canonicalUrl,
+            shortcode = parsed.shortcode,
+            title = "Shared Reel",
+            authorHandle = "instagram",
+        )
+    }
+
+    fun clearSessionKeys() {
+        repository.cryptoManager.clearSessionKeys()
+        _activeGroupKey.value = null
+    }
+
+    private fun hasFirestoreCause(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .any { it is FirebaseFirestoreException }
+
+    private fun unwrapToError(error: Throwable, fallback: String): UiState.Error {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val root = firestoreError ?: error
+        Log.w(TAG, fallback, root)
+        return UiState.Error(friendlyFirestoreMessage(root))
+    }
+
+    private companion object {
+        const val TAG = "MainAppVM"
+        const val STOP_TIMEOUT = 5000L
+    }
+}

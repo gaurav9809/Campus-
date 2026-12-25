@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile storing Google account metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Private email address (owner-only)." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Owner-only pointer to circles the user created or requested to join.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string", "description": "Target circle document ID." },
+        "circleName": { "type": "string", "description": "Cached display name of the circle." },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["circleId", "circleName", "role", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Exact-lookup invite code mapping to an invite-only circle. No listing allowed.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Uppercase alphanumeric invite code matching document ID." },
+        "circleId": { "type": "string", "description": "Target circle ID." },
+        "circleName": { "type": "string", "description": "Display name of the circle." },
+        "adminUid": { "type": "string", "description": "UID of the circle creator/admin." },
+        "active": { "type": "boolean", "description": "Whether new join requests are accepted." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "circleId", "circleName", "adminUid", "active", "createdAt", "updatedAt"]
+    },
+    "Circle": {
+      "title": "Circle",
+      "description": "An invite-only college friends group with E2E encrypted messaging.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Circle name (2-60 chars)." },
+        "description": { "type": "string", "description": "Short circle tagline (0-200 chars)." },
+        "adminUid": { "type": "string", "description": "Creator/admin UID." },
+        "inviteCode": { "type": "string", "description": "Active invite code for joining." },
+        "memberUids": { "type": "array", "description": "Bounded list (max 50) of approved member UIDs." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "adminUid", "inviteCode", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CircleMember": {
+      "title": "CircleMember",
+      "description": "Member entry holding approval status, device RSA public key, and RSA-wrapped AES group key.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REMOVED"] },
+        "inviteCodeUsed": { "type": "string" },
+        "publicKeyBase64": { "type": "string", "description": "X.509 RSA-2048 public key encoded in Base64." },
+        "keyFingerprint": { "type": "string", "description": "Short SHA-256 fingerprint of public key." },
+        "wrappedGroupKeyBase64": { "type": "string", "description": "AES-256 circle key wrapped with member RSA public key." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "status", "publicKeyBase64", "keyFingerprint", "createdAt", "updatedAt"]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "End-to-end encrypted chat message encrypted client-side with AES-256-GCM.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "ciphertext": { "type": "string", "description": "Base64 AES-256-GCM ciphertext." },
+        "iv": { "type": "string", "description": "Base64 12-byte GCM initialization vector." },
+        "messageType": { "type": "string", "enum": ["TEXT", "REEL"] },
+        "encryptionVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "ciphertext", "iv", "messageType", "encryptionVersion", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Social feed post shared inside an invite-only circle.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "caption": { "type": "string" },
+        "tag": { "type": "string" },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 thumbnail." },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "likedByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "caption", "tag", "likesCount", "commentsCount", "likedByUids", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a circle post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "text", "createdAt"]
+    },
+    "SharedReel": {
+      "title": "SharedReel",
+      "description": "Public Instagram Reel shared with the circle for login-free viewing.",
+      "type": "object",
+      "properties": {
+        "sharedByUid": { "type": "string" },
+        "sharedByName": { "type": "string" },
+        "reelUrl": { "type": "string" },
+        "shortcode": { "type": "string" },
+        "title": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "captionNote": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "likedByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sharedByUid", "sharedByName", "reelUrl", "shortcode", "title", "authorHandle", "likesCount", "likedByUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Owner-only user profile document."
+    },
+    "/users/{userId}/memberships/{circleId}": {
+      "schema": "UserMembership",
+      "description": "Owner-only list of circles the user belongs to or requested to join."
+    },
+    "/inviteCodes/{code}": {
+      "schema": "InviteCode",
+      "description": "Exact-lookup invite code registry preventing group discovery/scraping."
+    },
+    "/circles/{circleId}": {
+      "schema": "Circle",
+      "description": "Invite-only college friends circles."
+    },
+    "/circles/{circleId}/members/{memberUid}": {
+      "schema": "CircleMember",
+      "description": "Circle membership, approval state, and wrapped E2E keys."
+    },
+    "/circles/{circleId}/messages/{messageId}": {
+      "schema": "EncryptedMessage",
+      "description": "E2E encrypted group chat messages."
+    },
+    "/circles/{circleId}/posts/{postId}": {
+      "schema": "Post",
+      "description": "Circle social posts feed."
+    },
+    "/circles/{circleId}/posts/{postId}/comments/{commentId}": {
+      "schema": "PostComment",
+      "description": "Comments on a circle post."
+    },
+    "/circles/{circleId}/reels/{reelId}": {
+      "schema": "SharedReel",
+      "description": "Instagram Reels shared into the circle."
+    }
+  }
+}

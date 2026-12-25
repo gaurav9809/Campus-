@@ -1,0 +1,425 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Helper Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isCircleAdmin(circleId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/circles/$(circleId)) &&
+             get(/databases/$(database)/documents/circles/$(circleId)).data.adminUid == request.auth.uid;
+    }
+
+    function isCircleMember(circleId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/circles/$(circleId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+    }
+
+    function isValidStringList(listVal, maxSize) {
+      return listVal is list &&
+             listVal.size() <= maxSize &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // ---- Entity Validation Helpers ----
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserMembership(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.circleName is string && data.circleName.size() >= 2 && data.circleName.size() <= 60 &&
+             data.role in ['ADMIN', 'MEMBER'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInviteCode(data, code) {
+      return data.code is string && data.code == code &&
+             data.code.matches('^[A-Z0-9]{6,12}$') &&
+             data.circleId is string && isValidId(data.circleId) &&
+             data.circleName is string && data.circleName.size() >= 2 && data.circleName.size() <= 60 &&
+             data.adminUid is string && data.adminUid.size() <= 128 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircle(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.description is string && data.description.size() <= 200 &&
+             data.adminUid is string && data.adminUid.size() <= 128 &&
+             data.inviteCode is string && data.inviteCode.matches('^[A-Z0-9]{6,12}$') &&
+             isValidStringList(data.memberUids, 50) &&
+             data.memberUids.size() >= 1 &&
+             data.adminUid in data.memberUids &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircleMember(data, memberUid) {
+      return data.userId is string && data.userId == memberUid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.role in ['ADMIN', 'MEMBER'] &&
+             data.status in ['PENDING', 'APPROVED', 'REMOVED'] &&
+             (!('inviteCodeUsed' in data) || (data.inviteCodeUsed is string && data.inviteCodeUsed.size() <= 12)) &&
+             data.publicKeyBase64 is string && data.publicKeyBase64.size() >= 64 && data.publicKeyBase64.size() <= 2000 &&
+             data.keyFingerprint is string && data.keyFingerprint.size() >= 8 && data.keyFingerprint.size() <= 128 &&
+             (!('wrappedGroupKeyBase64' in data) || (data.wrappedGroupKeyBase64 is string && data.wrappedGroupKeyBase64.size() <= 2000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEncryptedMessage(data) {
+      return data.senderId is string && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 8000 &&
+             data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64 &&
+             data.messageType in ['TEXT', 'REEL'] &&
+             data.encryptionVersion is int && data.encryptionVersion == 1 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPost(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 1000 &&
+             data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 24 &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 300000)) &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000 &&
+             data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 5000 &&
+             isValidStringList(data.likedByUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPostComment(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 400 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSharedReel(data) {
+      return data.sharedByUid is string && data.sharedByUid.size() <= 128 &&
+             data.sharedByName is string && data.sharedByName.size() >= 1 && data.sharedByName.size() <= 80 &&
+             data.reelUrl is string && data.reelUrl.size() >= 15 && data.reelUrl.size() <= 500 &&
+             data.reelUrl.matches('^https://(www\\.)?instagram\\.com/(reel|reels|p)/[a-zA-Z0-9_\\-]+.*$') &&
+             data.shortcode is string && data.shortcode.size() >= 3 && data.shortcode.size() <= 64 &&
+             data.shortcode.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.title is string && data.title.size() <= 200 &&
+             data.authorHandle is string && data.authorHandle.size() <= 100 &&
+             (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000 && data.thumbnailUrl.matches('^https://.*'))) &&
+             (!('captionNote' in data) || (data.captionNote is string && data.captionNote.size() <= 300)) &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000 &&
+             isValidStringList(data.likedByUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- Users (Strict Owner-Only PII Isolation) ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Owner-only membership pointers (no cross-user reads or writes)
+      match /memberships/{circleId} {
+        allow get: if isOwner(userId) && isValidId(circleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(circleId) &&
+                         incoming().keys().hasAll(['circleId', 'circleName', 'role', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'circleName', 'role', 'createdAt', 'updatedAt']) &&
+                         incoming().circleId == circleId &&
+                         isValidUserMembership(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(circleId) &&
+                         isValidUserMembership(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['circleName', 'role', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(circleId);
+      }
+    }
+
+    // ---- Invite Codes (Exact Lookup Only — No Enumeration) ----
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && code.matches('^[A-Z0-9]{6,12}$');
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       code.matches('^[A-Z0-9]{6,12}$') &&
+                       incoming().adminUid == request.auth.uid &&
+                       incoming().keys().hasAll(['code', 'circleId', 'circleName', 'adminUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'circleId', 'circleName', 'adminUid', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidInviteCode(incoming(), code) &&
+                       isCircleAdmin(incoming().circleId);
+
+      allow update: if isSignedIn() &&
+                       code.matches('^[A-Z0-9]{6,12}$') &&
+                       isValidInviteCode(incoming(), code) &&
+                       existing().adminUid == request.auth.uid &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().circleId == existing().circleId &&
+                       incoming().code == existing().code &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'circleName', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       code.matches('^[A-Z0-9]{6,12}$') &&
+                       existing().adminUid == request.auth.uid;
+    }
+
+    // ---- Invite-Only Circles ----
+    match /circles/{circleId} {
+      allow get: if isSignedIn() && isValidId(circleId) && (
+                    request.auth.uid in existing().memberUids ||
+                    existing().adminUid == request.auth.uid
+                  );
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(circleId) &&
+                       incoming().adminUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().keys().hasAll(['name', 'description', 'adminUid', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'adminUid', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidCircle(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(circleId) &&
+                       isValidCircle(incoming()) &&
+                       existing().adminUid == request.auth.uid &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'inviteCode', 'memberUids', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(circleId) && existing().adminUid == request.auth.uid;
+
+      // ---- Circle Members & E2E Wrapped Keys ----
+      match /members/{memberUid} {
+        // User can always read their own membership doc (to check PENDING/APPROVED and fetch wrappedGroupKeyBase64).
+        // Admin and approved circle members can read members.
+        allow get: if isSignedIn() && isValidId(memberUid) && (
+                      request.auth.uid == memberUid ||
+                      isCircleAdmin(circleId) ||
+                      isCircleMember(circleId)
+                    );
+        allow list: if isSignedIn() && (isCircleAdmin(circleId) || isCircleMember(circleId));
+
+        allow create: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         request.auth.uid == memberUid &&
+                         incoming().keys().hasAll(['userId', 'displayName', 'role', 'status', 'publicKeyBase64', 'keyFingerprint', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'role', 'status', 'inviteCodeUsed', 'publicKeyBase64', 'keyFingerprint', 'wrappedGroupKeyBase64', 'createdAt', 'updatedAt']) &&
+                         isValidCircleMember(incoming(), memberUid) &&
+                         (
+                           // Case 1: Creator registering themselves as ADMIN
+                           (
+                             incoming().role == 'ADMIN' &&
+                             incoming().status == 'APPROVED' &&
+                             isCircleAdmin(circleId)
+                           ) ||
+                           // Case 2: Friend requesting to join via an active exact invite code (never self-approving)
+                           (
+                             incoming().role == 'MEMBER' &&
+                             incoming().status == 'PENDING' &&
+                             !('wrappedGroupKeyBase64' in incoming()) &&
+                             'inviteCodeUsed' in incoming() &&
+                             exists(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCodeUsed)) &&
+                             get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCodeUsed)).data.circleId == circleId &&
+                             get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCodeUsed)).data.active == true
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         isValidCircleMember(incoming(), memberUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().role == existing().role &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Admin approves/removes member and stores RSA-wrapped group key
+                           (
+                             isCircleAdmin(circleId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'wrappedGroupKeyBase64', 'updatedAt'])
+                           ) ||
+                           // Member updates own displayName/photoUrl/publicKey (cannot self-approve)
+                           (
+                             request.auth.uid == memberUid &&
+                             incoming().status == existing().status &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'publicKeyBase64', 'keyFingerprint', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(memberUid) && (
+                         (request.auth.uid == memberUid && existing().role != 'ADMIN') ||
+                         (isCircleAdmin(circleId) && existing().role != 'ADMIN')
+                       );
+      }
+
+      // ---- End-to-End Encrypted Group Chat Messages ----
+      match /messages/{messageId} {
+        allow get: if isValidId(messageId) && isCircleMember(circleId);
+        allow list: if isCircleMember(circleId);
+
+        allow create: if isValidId(messageId) &&
+                         isCircleMember(circleId) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'ciphertext', 'iv', 'messageType', 'encryptionVersion', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'ciphertext', 'iv', 'messageType', 'encryptionVersion', 'createdAt']) &&
+                         isValidEncryptedMessage(incoming());
+
+        allow update: if false; // Messages are immutable E2E envelopes
+
+        allow delete: if isValidId(messageId) && isCircleMember(circleId) && (
+                         existing().senderId == request.auth.uid || isCircleAdmin(circleId)
+                       );
+      }
+
+      // ---- Social Feed Posts ----
+      match /posts/{postId} {
+        allow get: if isValidId(postId) && isCircleMember(circleId);
+        allow list: if isCircleMember(circleId);
+
+        allow create: if isValidId(postId) &&
+                         isCircleMember(circleId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().likesCount == 0 &&
+                         incoming().commentsCount == 0 &&
+                         incoming().likedByUids.size() == 0 &&
+                         incoming().keys().hasAll(['authorId', 'authorName', 'caption', 'tag', 'likesCount', 'commentsCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'caption', 'tag', 'imageBase64', 'likesCount', 'commentsCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
+                         isValidPost(incoming());
+
+        allow update: if isValidId(postId) &&
+                         isCircleMember(circleId) &&
+                         isValidPost(incoming()) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Member toggles like / updates likesCount
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'likedByUids', 'updatedAt']) ||
+                           // Member increments commentsCount when posting a comment
+                           incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) ||
+                           // Author edits caption/tag
+                           (
+                             existing().authorId == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'tag', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isValidId(postId) && isCircleMember(circleId) && (
+                         existing().authorId == request.auth.uid || isCircleAdmin(circleId)
+                       );
+
+        match /comments/{commentId} {
+          allow get: if isValidId(commentId) && isCircleMember(circleId);
+          allow list: if isCircleMember(circleId);
+
+          allow create: if isValidId(commentId) &&
+                           isCircleMember(circleId) &&
+                           incoming().authorId == request.auth.uid &&
+                           incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           incoming().keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           isValidPostComment(incoming());
+
+          allow update: if false;
+
+          allow delete: if isValidId(commentId) && isCircleMember(circleId) && (
+                           existing().authorId == request.auth.uid || isCircleAdmin(circleId)
+                         );
+        }
+      }
+
+      // ---- Shared Instagram Reels ----
+      match /reels/{reelId} {
+        allow get: if isValidId(reelId) && isCircleMember(circleId);
+        allow list: if isCircleMember(circleId);
+
+        allow create: if isValidId(reelId) &&
+                         isCircleMember(circleId) &&
+                         incoming().sharedByUid == request.auth.uid &&
+                         incoming().likesCount == 0 &&
+                         incoming().likedByUids.size() == 0 &&
+                         incoming().keys().hasAll(['sharedByUid', 'sharedByName', 'reelUrl', 'shortcode', 'title', 'authorHandle', 'likesCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['sharedByUid', 'sharedByName', 'reelUrl', 'shortcode', 'title', 'authorHandle', 'thumbnailUrl', 'captionNote', 'likesCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
+                         isValidSharedReel(incoming());
+
+        allow update: if isValidId(reelId) &&
+                         isCircleMember(circleId) &&
+                         isValidSharedReel(incoming()) &&
+                         incoming().sharedByUid == existing().sharedByUid &&
+                         incoming().reelUrl == existing().reelUrl &&
+                         incoming().shortcode == existing().shortcode &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'likedByUids', 'updatedAt']) ||
+                           (
+                             existing().sharedByUid == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'authorHandle', 'captionNote', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isValidId(reelId) && isCircleMember(circleId) && (
+                         existing().sharedByUid == request.auth.uid || isCircleAdmin(circleId)
+                       );
+      }
+    }
+  }
+}
