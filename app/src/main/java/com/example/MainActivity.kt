@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ThemePreferences
 import com.example.ui.AuthScreen
 import com.example.ui.MainAppHost
+import com.example.ui.components.WinterSnowfallOverlay
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.CampusCircleTheme
 import com.google.firebase.Firebase
@@ -69,15 +71,20 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppThemeOption.MIDNIGHT)
             val sharedText by pendingSharedText.collectAsStateWithLifecycle()
             CampusCircleTheme(themeOption = selectedTheme) {
-                AppContent(
-                    initialError = initError,
-                    currentTheme = selectedTheme,
-                    onSelectTheme = { option ->
-                        scope.launch { ThemePreferences.saveTheme(this@MainActivity, option) }
-                    },
-                    sharedText = sharedText,
-                    onConsumeSharedText = { pendingSharedText.value = null },
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AppContent(
+                        initialError = initError,
+                        currentTheme = selectedTheme,
+                        onSelectTheme = { option ->
+                            scope.launch { ThemePreferences.saveTheme(this@MainActivity, option) }
+                        },
+                        sharedText = sharedText,
+                        onConsumeSharedText = { pendingSharedText.value = null },
+                    )
+                    if (selectedTheme == AppThemeOption.WINTER) {
+                        WinterSnowfallOverlay(modifier = Modifier.fillMaxSize())
+                    }
+                }
             }
         }
     }

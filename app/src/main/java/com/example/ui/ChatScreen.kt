@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.AlertDialog
@@ -44,11 +45,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.ImageLoader
+import coil.compose.AsyncImage
 import com.example.core.UiState
 import com.example.data.Circle
 import com.example.data.CircleMember
@@ -73,8 +80,10 @@ fun ChatScreen(
 ) {
     val isAdmin = circle.adminUid == currentUserId
     var draft by remember { mutableStateOf("") }
+    var showStickerGifSheet by remember { mutableStateOf(false) }
     var messageToDelete by remember { mutableStateOf<DecryptedMessageItem?>(null) }
     val listState = rememberLazyListState()
+    val gifImageLoader = rememberGifImageLoader()
 
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
     LaunchedEffect(messages.size) {
@@ -140,6 +149,7 @@ fun ChatScreen(
                                     senderAvatarBase64 = member?.avatarBase64,
                                     isMine = isMine,
                                     canDelete = isMine || isAdmin,
+                                    gifImageLoader = gifImageLoader,
                                     onLongPressDelete = { messageToDelete = msg },
                                     onOpenReelUrl = onOpenReelUrl,
                                 )
@@ -163,6 +173,23 @@ fun ChatScreen(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                FilledIconButton(
+                    onClick = { showStickerGifSheet = true },
+                    enabled = isKeyUnlocked,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_sticker_gif_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEmotions,
+                        contentDescription = "Send sticker or GIF",
+                    )
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(2000) },
@@ -206,6 +233,18 @@ fun ChatScreen(
         }
     }
 
+    if (showStickerGifSheet) {
+        StickerGifPickerSheet(
+            onSendSticker = { sticker ->
+                onSendMessage(encodeStickerPayload(sticker))
+            },
+            onSendGif = { url, caption ->
+                onSendMessage(encodeGifUrlPayload(url, caption))
+            },
+            onDismiss = { showStickerGifSheet = false },
+        )
+    }
+
     if (messageToDelete != null) {
         AlertDialog(
             onDismissRequest = { messageToDelete = null },
@@ -235,6 +274,7 @@ private fun MessageBubble(
     senderAvatarBase64: String?,
     isMine: Boolean,
     canDelete: Boolean,
+    gifImageLoader: ImageLoader,
     onLongPressDelete: () -> Unit,
     onOpenReelUrl: (String) -> Unit,
 ) {
@@ -255,6 +295,12 @@ private fun MessageBubble(
         MaterialTheme.colorScheme.onSurface
     }
 
+    val stickerPayload = remember(message.plaintext) {
+        parseStickerPayload(message.plaintext)
+    }
+    val gifPayload = remember(message.plaintext) {
+        parseGifUrlPayload(message.plaintext)
+    }
     val extractedReelUrl = remember(message.plaintext) {
         val text = message.plaintext ?: return@remember null
         text.split(Regex("\\s+")).firstOrNull { InstagramReelClient.parseAndValidateReelUrl(it) != null }
@@ -286,87 +332,201 @@ private fun MessageBubble(
                     modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
                 )
             }
-            Surface(
-                shape = bubbleShape,
-                color = bubbleColor,
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .combinedClickable(
-                        onClick = {
-                            if (extractedReelUrl != null) onOpenReelUrl(extractedReelUrl)
-                        },
-                        onLongClick = { if (canDelete) onLongPressDelete() },
-                    ),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    if (!message.decryptedSuccessfully) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (message.decryptedSuccessfully && stickerPayload != null) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .border(
+                            width = 1.5.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                                )
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                        )
+                        .clip(RoundedCornerShape(24.dp))
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { if (canDelete) onLongPressDelete() },
+                        ),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        Text(text = stickerPayload.emoji, fontSize = 56.sp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stickerPayload.label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Icon(
-                                Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp),
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "End-to-end encrypted",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(10.dp),
                             )
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Encrypted message (key mismatch)",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = formatClockTime(message.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    } else {
-                        if (message.messageType == MessageType.REEL || extractedReelUrl != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp),
+                    }
+                }
+            } else if (message.decryptedSuccessfully && gifPayload != null) {
+                Surface(
+                    shape = bubbleShape,
+                    color = bubbleColor,
+                    modifier = Modifier
+                        .clip(bubbleShape)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { if (canDelete) onLongPressDelete() },
+                        ),
+                ) {
+                    Column {
+                        AsyncImage(
+                            model = gifPayload.url,
+                            imageLoader = gifImageLoader,
+                            contentDescription = gifPayload.caption ?: "Animated GIF",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(190.dp)
+                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
+                        )
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            if (!gifPayload.caption.isNullOrBlank()) {
+                                Text(
+                                    text = gifPayload.caption,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColor,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Text(
+                                    text = "GIF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
-                                        Icons.Filled.PlayCircle,
-                                        contentDescription = "Watch Reel",
-                                        tint = MaterialTheme.colorScheme.tertiary,
-                                        modifier = Modifier.size(22.dp),
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "End-to-end encrypted",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(10.dp),
                                     )
-                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Tap to watch Reel (No Insta login)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = formatClockTime(message.createdAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
                         }
-                        Text(
-                            text = message.plaintext.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = textColor,
-                        )
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = "End-to-end encrypted",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(10.dp),
-                        )
-                        Text(
-                            text = formatClockTime(message.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                }
+            } else {
+                Surface(
+                    shape = bubbleShape,
+                    color = bubbleColor,
+                    modifier = Modifier
+                        .clip(bubbleShape)
+                        .combinedClickable(
+                            onClick = {
+                                if (extractedReelUrl != null) onOpenReelUrl(extractedReelUrl)
+                            },
+                            onLongClick = { if (canDelete) onLongPressDelete() },
+                        ),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        if (!message.decryptedSuccessfully) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Encrypted message (key mismatch)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            if (message.messageType == MessageType.REEL || extractedReelUrl != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PlayCircle,
+                                            contentDescription = "Watch Reel",
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Tap to watch Reel (No Insta login)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = message.plaintext.orEmpty(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = textColor,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "End-to-end encrypted",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(10.dp),
+                            )
+                            Text(
+                                text = formatClockTime(message.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

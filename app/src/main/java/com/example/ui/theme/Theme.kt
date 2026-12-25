@@ -44,6 +44,15 @@ enum class AppThemeOption(
         previewBg = IvoryBg,
         storyRingColors = listOf(IgYellow, IgOrange, IgPink, IgPurple),
     ),
+    WINTER(
+        displayName = "Winter Ice",
+        subtitle = "Frosted glacier & snowfall",
+        isDark = true,
+        previewPrimary = IcePrimary,
+        previewSecondary = IceSecondary,
+        previewBg = IceBg,
+        storyRingColors = listOf(IceSecondary, IcePrimary, IceTertiary, Color(0xFF818CF8)),
+    ),
     SUNSET(
         displayName = "Sunset Glow",
         subtitle = "Plum & rose gradient",
@@ -238,9 +247,40 @@ private val OceanColorScheme = darkColorScheme(
     onError = Color.White,
 )
 
+private val WinterColorScheme = darkColorScheme(
+    primary = IcePrimary,
+    onPrimary = Color(0xFF032033),
+    primaryContainer = Color(0xFF103A59),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = IceSecondary,
+    onSecondary = Color(0xFF062135),
+    secondaryContainer = Color(0xFF163D5A),
+    onSecondaryContainer = Color(0xFFF0F9FF),
+    tertiary = IceTertiary,
+    onTertiary = Color(0xFF021E30),
+    tertiaryContainer = Color(0xFF0F3554),
+    onTertiaryContainer = Color(0xFFBAE6FD),
+    background = IceBg,
+    onBackground = IceOnSurface,
+    surface = IceSurface,
+    onSurface = IceOnSurface,
+    surfaceVariant = IceSurfaceHigh,
+    onSurfaceVariant = IceOnSurfaceMuted,
+    surfaceContainerLowest = IceBg,
+    surfaceContainerLow = IceSurfaceLow,
+    surfaceContainer = IceSurfaceLow,
+    surfaceContainerHigh = IceSurfaceHigh,
+    surfaceContainerHighest = IceSurfaceHighest,
+    outline = IceOutline,
+    outlineVariant = IceOutlineSubtle,
+    error = CampusErrorDark,
+    onError = Color.White,
+)
+
 private fun AppThemeOption.toColorScheme(): ColorScheme = when (this) {
     AppThemeOption.MIDNIGHT -> MidnightColorScheme
     AppThemeOption.LIGHT -> LightColorScheme
+    AppThemeOption.WINTER -> WinterColorScheme
     AppThemeOption.SUNSET -> SunsetColorScheme
     AppThemeOption.MINT -> MintColorScheme
     AppThemeOption.OCEAN -> OceanColorScheme

@@ -1,12 +1,17 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,7 +95,9 @@ fun ViewOnlyReelWebView(
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(reelUrl) { InstagramReelClient.parseAndValidateReelUrl(reelUrl) }
-    val embedUrl = remember(parsed) { parsed?.let { InstagramReelClient.buildSafeEmbedUrl(it) } }
+    val embedUrl = remember(parsed) {
+        parsed?.let { "${InstagramReelClient.buildSafeEmbedUrl(it)}?theme=dark" }
+    }
     var isPageLoading by remember(embedUrl) { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -140,6 +147,10 @@ fun ViewOnlyReelWebView(
                         setSupportMultipleWindows(false)
                         builtInZoomControls = false
                         displayZoomControls = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            @Suppress("DEPRECATION")
+                            forceDark = WebSettings.FORCE_DARK_ON
+                        }
                     }
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {
@@ -158,6 +169,10 @@ fun ViewOnlyReelWebView(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             isPageLoading = false
+                            view?.evaluateJavascript(
+                                "try{document.documentElement.style.colorScheme='dark';document.documentElement.style.backgroundColor='#000';document.body.style.backgroundColor='#000';}catch(e){}",
+                                null,
+                            )
                         }
                     }
                     loadUrl(embedUrl)
@@ -197,33 +212,53 @@ fun ReelPlayerDialog(
         ReelWindowProtectionEffect()
 
         Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars),
+            color = Color.Black,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ViewOnlyReelWebView(
+                    reelUrl = reel.reelUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Overlaid top bar with soft dark scrim
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .align(Alignment.TopCenter),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("close_reel_player_button"),
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.45f),
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close reel player")
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("close_reel_player_button"),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Close reel player",
+                                tint = Color.White,
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 10.dp),
                     ) {
                         Text(
                             text = reel.title.ifBlank { "Instagram Reel" },
                             style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -240,41 +275,38 @@ fun ReelPlayerDialog(
                             Text(
                                 text = "View-only · No downloads",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = Color.White.copy(alpha = 0.8f),
                             )
                         }
                     }
                 }
 
-                ViewOnlyReelWebView(
-                    reelUrl = reel.reelUrl,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-
                 if (!reel.captionNote.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                )
+                            )
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(16.dp)
+                            .align(Alignment.BottomCenter),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start,
-                        ) {
-                            Text(
-                                text = "${reel.sharedByName}:",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = reel.captionNote,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        Text(
+                            text = "${reel.sharedByName}:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = reel.captionNote,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                        )
                     }
                 }
             }

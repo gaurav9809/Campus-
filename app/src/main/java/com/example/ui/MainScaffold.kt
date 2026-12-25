@@ -282,7 +282,7 @@ fun MainAppHost(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         topBar = {
-                            if (currentTab != AppTab.PROFILE) {
+                            if (currentTab != AppTab.PROFILE && currentTab != AppTab.REELS) {
                                 TopAppBar(
                                     title = {
                                         Column {
@@ -483,6 +483,10 @@ fun MainAppHost(
                                     isBusy = isBusy,
                                     onOpenShareDialog = {
                                         prefilledReelUrl = ""
+                                        showShareReelDialog = true
+                                    },
+                                    onOpenShareDialogWithUrl = { detectedUrl ->
+                                        prefilledReelUrl = detectedUrl
                                         showShareReelDialog = true
                                     },
                                     onDismissShareDialog = {

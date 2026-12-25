@@ -33,4 +33,28 @@ class ExampleUnitTest {
     assertNull(InstagramReelClient.extractReelUrlFromSharedText("https://evil.example.com/reel/AbCd99/"))
     assertNull(InstagramReelClient.extractReelUrlFromSharedText("random text without link"))
   }
+
+  @Test
+  fun stickerPayload_roundTripsCleanly() {
+    val item = com.example.ui.ChatStickerItem("ice_freeze", "Winter Ice", "❄️", "Freeze!")
+    val encoded = com.example.ui.encodeStickerPayload(item)
+    val decoded = com.example.ui.parseStickerPayload(encoded)
+    assertNotNull(decoded)
+    assertEquals("Winter Ice", decoded?.pack)
+    assertEquals("❄️", decoded?.emoji)
+    assertEquals("Freeze!", decoded?.label)
+    assertNull(com.example.ui.parseStickerPayload("regular chat text"))
+  }
+
+  @Test
+  fun gifPayload_validatesHttpsAndRejectsInsecureUrls() {
+    val encoded = com.example.ui.encodeGifUrlPayload("https://media.giphy.com/media/123/giphy.gif", "So cold")
+    val decoded = com.example.ui.parseGifUrlPayload(encoded)
+    assertNotNull(decoded)
+    assertEquals("https://media.giphy.com/media/123/giphy.gif", decoded?.url)
+    assertEquals("So cold", decoded?.caption)
+
+    assertFalse(com.example.ui.isValidHttpsGifUrl("http://media.giphy.com/media/123/giphy.gif"))
+    assertFalse(com.example.ui.isValidHttpsGifUrl("https://evil.example.com/page.html"))
+  }
 }

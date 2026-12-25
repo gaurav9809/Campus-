@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,6 +53,7 @@ fun ThemePickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -102,8 +106,18 @@ fun ThemePickerSheet(
                                         listOf(option.previewPrimary, option.previewSecondary)
                                     )
                                 )
-                                .border(3.dp, option.previewBg, CircleShape)
-                        )
+                                .border(3.dp, option.previewBg, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (option == AppThemeOption.WINTER) {
+                                Icon(
+                                    imageVector = Icons.Filled.AcUnit,
+                                    contentDescription = null,
+                                    tint = option.previewBg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

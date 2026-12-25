@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +21,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
@@ -107,6 +110,11 @@ fun openPersonalInstagram(context: Context) {
     }
 }
 
+private enum class ReelsTabMode(val label: String) {
+    CIRCLE_REELS("Circle Reels"),
+    MY_INSTAGRAM("My Instagram"),
+}
+
 @Composable
 fun ReelsScreen(
     circle: Circle,
@@ -120,6 +128,7 @@ fun ReelsScreen(
     initialShareUrl: String = "",
     isBusy: Boolean,
     onOpenShareDialog: () -> Unit,
+    onOpenShareDialogWithUrl: (String) -> Unit = { onOpenShareDialog() },
     onDismissShareDialog: () -> Unit,
     onShareReel: (url: String, note: String, alsoSendToChat: Boolean, broadcastLive: Boolean) -> Unit,
     onToggleLike: (String) -> Unit,
@@ -134,6 +143,7 @@ fun ReelsScreen(
     val isAdmin = circle.adminUid == currentUserId || isAppCreator
     val hasToken = InstagramReelClient.hasOfficialAccessToken
     val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
+    var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
 
     if (!accessAllowed) {
         Box(
@@ -152,6 +162,72 @@ fun ReelsScreen(
         }
         return
     }
+
+    Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        // Sleek floating dark glass Circle Reels | My Instagram segmented pill switch
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Surface(
+                color = Color.White.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(50.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ReelsTabMode.entries.forEach { mode ->
+                        val selected = tabMode == mode
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = RoundedCornerShape(50.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(50.dp))
+                                .clickable { tabMode = mode }
+                                .testTag(
+                                    if (mode == ReelsTabMode.CIRCLE_REELS) "reels_mode_circle"
+                                    else "reels_mode_my_instagram"
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tabMode == ReelsTabMode.MY_INSTAGRAM) {
+            PersonalInstagramBrowser(
+                onShareReelUrl = { reelUrl ->
+                    onOpenShareDialogWithUrl(reelUrl)
+                },
+                onOpenManualShare = onOpenShareDialog,
+                onOpenInstagramApp = { openPersonalInstagram(context) },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+
+
 
     when (reelsState) {
         is UiState.Loading -> {
@@ -275,16 +351,20 @@ fun ReelsScreen(
             }
         }
     }
+    }
+    }
+    } // end when, Box, else, Column
 
     if (showShareDialog) {
         ShareReelDialog(
             initialUrl = initialShareUrl,
             isAdmin = isAdmin,
             isBusy = isBusy,
-            onOpenInstagram = { openPersonalInstagram(context) },
+            onOpenInstagram = { tabMode = ReelsTabMode.MY_INSTAGRAM; onDismissShareDialog() },
             onDismiss = onDismissShareDialog,
             onSubmit = { url, note, sendToChat, broadcastLive ->
                 onShareReel(url, note, sendToChat, broadcastLive)
+                tabMode = ReelsTabMode.CIRCLE_REELS
                 onDismissShareDialog()
             },
         )
@@ -309,7 +389,9 @@ private fun ReelsEmptyState(
     onOpenInstagram: () -> Unit,
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -458,18 +540,53 @@ private fun ReelFeedPage(
 ) {
     val likedByMe = currentUserId in reel.likedByUids
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("reel_card_${reel.id}"),
     ) {
-        // Slim swipe-friendly header bar above the embedded player
+        // Full-bleed edge-to-edge Instagram Reel player
+        if (isActivePage) {
+            ViewOnlyReelWebView(
+                reelUrl = reel.reelUrl,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            if (!reel.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = reel.thumbnailUrl,
+                    contentDescription = reel.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayCircle,
+                    contentDescription = "Swipe to play reel",
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(64.dp),
+                )
+            }
+        }
+
+        // Top translucent status badge overlay
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                    )
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .align(Alignment.TopCenter),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -477,11 +594,11 @@ private fun ReelFeedPage(
                 text = "View-only · No downloads",
                 icon = Icons.Filled.Lock,
                 color = MaterialTheme.colorScheme.secondary,
-                containerColor = Color.White.copy(alpha = 0.12f),
+                containerColor = Color.Black.copy(alpha = 0.42f),
             )
             Surface(
                 shape = RoundedCornerShape(50.dp),
-                color = Color.White.copy(alpha = 0.14f),
+                color = Color.Black.copy(alpha = 0.45f),
             ) {
                 Text(
                     text = "${pageIndex + 1} / $totalCount",
@@ -492,124 +609,17 @@ private fun ReelFeedPage(
             }
         }
 
-        // Main player + right action rail
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.surfaceContainer,
-                                Color.Black,
-                            )
-                        )
-                    ),
-            ) {
-                if (isActivePage) {
-                    ViewOnlyReelWebView(
-                        reelUrl = reel.reelUrl,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    if (!reel.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = reel.thumbnailUrl,
-                            contentDescription = reel.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayCircle,
-                            contentDescription = "Swipe to play reel",
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(56.dp),
-                        )
-                    }
-                }
-            }
-
-            // Vertical action rail (Loopin account Like, Comment, Share Reel, Delete)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(bottom = 6.dp),
-            ) {
-                ReelRailButton(
-                    icon = if (likedByMe) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = "${reel.likesCount}",
-                    contentDescription = if (likedByMe) "Unlike reel" else "Like reel",
-                    tint = if (likedByMe) MaterialTheme.colorScheme.primary else Color.White,
-                    onClick = onLike,
-                    testTag = "like_reel_${reel.id}",
-                )
-                ReelRailButton(
-                    icon = Icons.Filled.ChatBubbleOutline,
-                    label = "${reel.commentsCount}",
-                    contentDescription = "Open reel comments",
-                    tint = Color.White,
-                    onClick = onComment,
-                    testTag = "comment_reel_${reel.id}",
-                )
-                ReelRailButton(
-                    icon = Icons.Filled.AddLink,
-                    label = "Add",
-                    contentDescription = "Share a new reel",
-                    tint = MaterialTheme.colorScheme.secondary,
-                    onClick = onShareNew,
-                    testTag = "rail_share_reel_button",
-                )
-                ReelRailButton(
-                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = "IG",
-                    contentDescription = "Open my Instagram app to browse and share reels",
-                    tint = Color.White,
-                    onClick = onOpenInstagram,
-                    testTag = "rail_open_instagram_button",
-                )
-                if (isAdmin) {
-                    ReelRailButton(
-                        icon = Icons.Filled.Cast,
-                        label = if (isLiveBroadcast) "Live" else "Cast",
-                        contentDescription = if (isLiveBroadcast) "Stop showing live to all" else "Show live to everyone",
-                        tint = if (isLiveBroadcast) MaterialTheme.colorScheme.primary else Color.White,
-                        onClick = onToggleBroadcast,
-                        testTag = "rail_broadcast_reel_${reel.id}",
-                    )
-                }
-                if (canDelete) {
-                    ReelRailButton(
-                        icon = Icons.Filled.DeleteOutline,
-                        label = "Del",
-                        contentDescription = "Delete shared reel",
-                        tint = Color.White.copy(alpha = 0.8f),
-                        onClick = onDelete,
-                        testTag = "delete_reel_${reel.id}",
-                    )
-                }
-            }
-        }
-
-        // Bottom caption bar (also serves as a reliable vertical-swipe handle between reels)
+        // Bottom caption overlay with dark gradient scrim
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                    )
+                )
+                .padding(start = 14.dp, end = 72.dp, top = 28.dp, bottom = 14.dp)
+                .align(Alignment.BottomStart),
         ) {
             Text(
                 text = reel.title.ifBlank { "Shared Reel" },
@@ -621,18 +631,80 @@ private fun ReelFeedPage(
             Text(
                 text = "Shared by ${reel.sharedByName} · ${formatRelativeTime(reel.createdAt)} · @${reel.authorHandle}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.72f),
+                color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!reel.captionNote.isNullOrBlank()) {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = reel.captionNote,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = Color.White.copy(alpha = 0.94f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Overlaid Instagram-style right action rail
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 10.dp, bottom = 16.dp),
+        ) {
+            ReelRailButton(
+                icon = if (likedByMe) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                label = "${reel.likesCount}",
+                contentDescription = if (likedByMe) "Unlike reel" else "Like reel",
+                tint = if (likedByMe) MaterialTheme.colorScheme.primary else Color.White,
+                onClick = onLike,
+                testTag = "like_reel_${reel.id}",
+            )
+            ReelRailButton(
+                icon = Icons.Filled.ChatBubbleOutline,
+                label = "${reel.commentsCount}",
+                contentDescription = "Open reel comments",
+                tint = Color.White,
+                onClick = onComment,
+                testTag = "comment_reel_${reel.id}",
+            )
+            ReelRailButton(
+                icon = Icons.Filled.AddLink,
+                label = "Add",
+                contentDescription = "Share a new reel",
+                tint = MaterialTheme.colorScheme.secondary,
+                onClick = onShareNew,
+                testTag = "rail_share_reel_button",
+            )
+            ReelRailButton(
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                label = "IG",
+                contentDescription = "Open my Instagram app to browse and share reels",
+                tint = Color.White,
+                onClick = onOpenInstagram,
+                testTag = "rail_open_instagram_button",
+            )
+            if (isAdmin) {
+                ReelRailButton(
+                    icon = Icons.Filled.Cast,
+                    label = if (isLiveBroadcast) "Live" else "Cast",
+                    contentDescription = if (isLiveBroadcast) "Stop showing live to all" else "Show live to everyone",
+                    tint = if (isLiveBroadcast) MaterialTheme.colorScheme.primary else Color.White,
+                    onClick = onToggleBroadcast,
+                    testTag = "rail_broadcast_reel_${reel.id}",
+                )
+            }
+            if (canDelete) {
+                ReelRailButton(
+                    icon = Icons.Filled.DeleteOutline,
+                    label = "Del",
+                    contentDescription = "Delete shared reel",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    onClick = onDelete,
+                    testTag = "delete_reel_${reel.id}",
                 )
             }
         }
