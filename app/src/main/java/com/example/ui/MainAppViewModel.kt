@@ -16,6 +16,8 @@ import com.example.data.MessageType
 import com.example.data.Post
 import com.example.data.PostComment
 import com.example.data.SharedReel
+import com.example.data.Snap
+import com.example.data.SnapAuthorGroup
 import com.example.data.UserMembership
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -66,6 +68,12 @@ class MainAppViewModel(
 
     private val _activeReelForPlayer = MutableStateFlow<SharedReel?>(null)
     val activeReelForPlayer: StateFlow<SharedReel?> = _activeReelForPlayer.asStateFlow()
+
+    private val _selectedReelForComments = MutableStateFlow<SharedReel?>(null)
+    val selectedReelForComments: StateFlow<SharedReel?> = _selectedReelForComments.asStateFlow()
+
+    private val _activeSnapGroupAuthorId = MutableStateFlow<String?>(null)
+    val activeSnapGroupAuthorId: StateFlow<String?> = _activeSnapGroupAuthorId.asStateFlow()
 
     val circlesState: StateFlow<UiState<List<Circle>>> = repository.observeMyCircles(currentUserId)
         .map<List<Circle>, UiState<List<Circle>>> { circles ->
@@ -198,6 +206,54 @@ class MainAppViewModel(
                 .catch { error -> emit(unwrapToError(error, "Failed to load reels")) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val reelCommentsState: StateFlow<UiState<List<PostComment>>> = combine(activeCircle, _selectedReelForComments) { circle, reel ->
+        circle?.id to reel?.id
+    }.flatMapLatest { (circleId, reelId) ->
+        if (circleId == null || reelId == null) {
+            flowOf<UiState<List<PostComment>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeReelComments(circleId, reelId, currentUserId)
+                .map<List<PostComment>, UiState<List<PostComment>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapToError(error, "Failed to load reel comments")) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Success(emptyList()))
+
+    val snapGroupsState: StateFlow<List<SnapAuthorGroup>> = activeCircle
+        .flatMapLatest { circle ->
+            if (circle == null) flowOf(emptyList())
+            else repository.observeSnaps(circle.id, currentUserId)
+                .map { rawSnaps ->
+                    val now = System.currentTimeMillis()
+                    val (expired, active) = rawSnaps.partition { it.isExpired(now) }
+                    if (expired.isNotEmpty()) {
+                        viewModelScope.launch {
+                            repository.purgeExpiredSnaps(circle.id, expired.map { it.id })
+                        }
+                    }
+                    active
+                        .groupBy { it.authorId }
+                        .map { (authorId, list) ->
+                            val ordered = list.sortedBy { it.createdAt?.seconds ?: 0L }
+                            SnapAuthorGroup(
+                                authorId = authorId,
+                                authorName = ordered.last().authorName,
+                                snaps = ordered,
+                                hasUnseen = ordered.any { currentUserId !in it.viewedByUids },
+                            )
+                        }
+                        .sortedWith(
+                            compareByDescending<SnapAuthorGroup> { it.authorId == currentUserId }
+                                .thenByDescending { it.hasUnseen }
+                                .thenByDescending { it.snaps.lastOrNull()?.createdAt?.seconds ?: 0L }
+                        )
+                }
+                .catch { error ->
+                    if (error is CancellationException && !hasFirestoreCause(error)) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
     init {
         viewModelScope.launch {
@@ -425,6 +481,27 @@ class MainAppViewModel(
         _activeReelForPlayer.value = reel
     }
 
+    fun openReelComments(reel: SharedReel?) {
+        _selectedReelForComments.value = reel
+    }
+
+    fun addReelComment(reelId: String, text: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.addReelComment(circle.id, reelId, text)
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun deleteReelComment(reelId: String, commentId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.deleteReelComment(circle.id, reelId, commentId)
+                .onSuccess { _events.tryEmit("Comment deleted") }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
     fun openReelByUrl(url: String) {
         val parsed = InstagramReelClient.parseAndValidateReelUrl(url) ?: return
         _activeReelForPlayer.value = SharedReel(
@@ -434,6 +511,48 @@ class MainAppViewModel(
             title = "Shared Reel",
             authorHandle = "instagram",
         )
+    }
+
+    fun openSnapGroup(authorId: String?) {
+        _activeSnapGroupAuthorId.value = authorId
+    }
+
+    fun createSnap(imageBase64: String, caption: String?) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createSnap(circle.id, imageBase64, caption)
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("Snap posted! It will auto-delete after 24 hours.")
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
+    }
+
+    fun markSnapViewed(snapId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.markSnapViewed(circle.id, snapId)
+        }
+    }
+
+    fun deleteSnap(snapId: String) {
+        val circle = activeCircle.value ?: return
+        viewModelScope.launch {
+            repository.deleteSnap(circle.id, snapId)
+                .onSuccess { _events.tryEmit("Snap deleted") }
+                .onFailure { err -> _events.tryEmit(friendlyFirestoreMessage(err)) }
+        }
+    }
+
+    fun replyToSnap(snap: Snap, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isEmpty()) return
+        val label = if (!snap.caption.isNullOrBlank()) "\"${snap.caption.take(30)}\"" else "your Snap"
+        sendMessage("Replied to ${snap.authorName} ($label): $clean", MessageType.TEXT)
+        _events.tryEmit("Encrypted reply sent to chat!")
     }
 
     fun clearSessionKeys() {

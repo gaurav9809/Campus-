@@ -227,9 +227,37 @@ test("Posts, comments, and Instagram Reels enforce schema and member-only access
       title: "Hostel Exam Night",
       authorHandle: "college_memes",
       likesCount: 0,
+      commentsCount: 0,
       likedByUids: [],
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+
+  // Member can comment on a Reel under their own UID and increment commentsCount
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("reels").doc("reel_1").collection("comments").doc("rc_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      text: "Literally us before finals!",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("reels").doc("reel_1").update({
+      commentsCount: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    eveDb.collection("circles").doc(CIRCLE_ID).collection("reels").doc("reel_1").collection("comments").get()
+  );
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("reels").doc("reel_1").collection("comments").doc("rc_spoof").set({
+      authorId: BOB_UID,
+      authorName: "Bob",
+      text: "Spoofed comment",
+      createdAt: ts,
     })
   );
 
@@ -257,4 +285,51 @@ test("Circle list query must filter by memberUids arrayContains", async () => {
     aliceDb.collection("circles").where("memberUids", "array-contains", ALICE_UID).get()
   );
   await assertFails(aliceDb.collection("circles").get());
+});
+
+test("24-hour Snaps enforce expiry window, view tracking, and member-only access", async () => {
+  await seedCircleWithAdmin();
+  const created = pastDate(1000);
+  const expires24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const expires48h = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+
+  // Valid 24h snap succeeds
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      imageBase64: "SAMPLE_JPEG_BASE64_DATA",
+      caption: "Chai break!",
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires24h,
+    })
+  );
+
+  // Member can mark snap viewed
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_1").update({
+      viewedByUids: [ALICE_UID],
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Reject snap lasting longer than 25 hours
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_permanent").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      imageBase64: "SAMPLE_JPEG_BASE64_DATA",
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires48h,
+    })
+  );
+
+  // Outsider Eve cannot read snaps
+  await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("snaps").get());
 });

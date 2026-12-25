@@ -147,9 +147,23 @@ service cloud.firestore {
              (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000 && data.thumbnailUrl.matches('^https://.*'))) &&
              (!('captionNote' in data) || (data.captionNote is string && data.captionNote.size() <= 300)) &&
              data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000 &&
+             (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 5000)) &&
              isValidStringList(data.likedByUids, 50) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSnap(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.imageBase64 is string && data.imageBase64.size() >= 1 && data.imageBase64.size() <= 300000 &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 180)) &&
+             isValidStringList(data.viewedByUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.expiresAt is timestamp &&
+             data.expiresAt > data.createdAt &&
+             data.expiresAt <= data.createdAt + duration.value(25, 'h');
     }
 
     // ---- Users (Strict Owner-Only PII Isolation) ----
@@ -396,9 +410,10 @@ service cloud.firestore {
                          isCircleMember(circleId) &&
                          incoming().sharedByUid == request.auth.uid &&
                          incoming().likesCount == 0 &&
+                         (!('commentsCount' in incoming()) || incoming().commentsCount == 0) &&
                          incoming().likedByUids.size() == 0 &&
                          incoming().keys().hasAll(['sharedByUid', 'sharedByName', 'reelUrl', 'shortcode', 'title', 'authorHandle', 'likesCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['sharedByUid', 'sharedByName', 'reelUrl', 'shortcode', 'title', 'authorHandle', 'thumbnailUrl', 'captionNote', 'likesCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['sharedByUid', 'sharedByName', 'reelUrl', 'shortcode', 'title', 'authorHandle', 'thumbnailUrl', 'captionNote', 'likesCount', 'commentsCount', 'likedByUids', 'createdAt', 'updatedAt']) &&
                          isValidSharedReel(incoming());
 
         allow update: if isValidId(reelId) &&
@@ -410,6 +425,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'likedByUids', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) ||
                            (
                              existing().sharedByUid == request.auth.uid &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'authorHandle', 'captionNote', 'updatedAt'])
@@ -418,6 +434,55 @@ service cloud.firestore {
 
         allow delete: if isValidId(reelId) && isCircleMember(circleId) && (
                          existing().sharedByUid == request.auth.uid || isCircleAdmin(circleId)
+                       );
+
+        match /comments/{commentId} {
+          allow get: if isValidId(commentId) && isCircleMember(circleId);
+          allow list: if isCircleMember(circleId);
+
+          allow create: if isValidId(commentId) &&
+                           isCircleMember(circleId) &&
+                           incoming().authorId == request.auth.uid &&
+                           incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           incoming().keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           isValidPostComment(incoming());
+
+          allow update: if false;
+
+          allow delete: if isValidId(commentId) && isCircleMember(circleId) && (
+                           existing().authorId == request.auth.uid || isCircleAdmin(circleId)
+                         );
+        }
+      }
+
+      // ---- 24-Hour Ephemeral Snaps / Stories ----
+      match /snaps/{snapId} {
+        allow get: if isValidId(snapId) && isCircleMember(circleId);
+        allow list: if isCircleMember(circleId);
+
+        allow create: if isValidId(snapId) &&
+                         isCircleMember(circleId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().viewedByUids.size() == 0 &&
+                         incoming().expiresAt > request.time &&
+                         incoming().expiresAt <= request.time + duration.value(25, 'h') &&
+                         incoming().keys().hasAll(['authorId', 'authorName', 'imageBase64', 'viewedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'imageBase64', 'caption', 'viewedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
+                         isValidSnap(incoming());
+
+        allow update: if isValidId(snapId) &&
+                         isCircleMember(circleId) &&
+                         isValidSnap(incoming()) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().imageBase64 == existing().imageBase64 &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().expiresAt == existing().expiresAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids', 'updatedAt']);
+
+        allow delete: if isValidId(snapId) && isCircleMember(circleId) && (
+                         existing().authorId == request.auth.uid ||
+                         isCircleAdmin(circleId) ||
+                         existing().expiresAt <= request.time
                        );
       }
     }

@@ -40,6 +40,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ import com.example.core.uriToCompressedBase64
 import com.example.data.Circle
 import com.example.data.Post
 import com.example.data.PostComment
+import com.example.data.SnapAuthorGroup
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.formatRelativeTime
@@ -85,11 +87,15 @@ private val POST_TAGS = listOf("All", "Campus", "Memes", "Plans", "Study", "Even
 fun FeedScreen(
     circle: Circle,
     currentUserId: String,
+    currentUserDisplayName: String,
+    snapGroups: List<SnapAuthorGroup>,
     postsState: UiState<List<Post>>,
     commentsState: UiState<List<PostComment>>,
     selectedPostForComments: Post?,
     showCreateDialog: Boolean,
     isBusy: Boolean,
+    onAddSnap: () -> Unit,
+    onOpenSnapGroup: (SnapAuthorGroup) -> Unit,
     onDismissCreateDialog: () -> Unit,
     onCreatePost: (caption: String, tag: String, imageBase64: String?) -> Unit,
     onToggleLike: (String) -> Unit,
@@ -100,58 +106,78 @@ fun FeedScreen(
     val isAdmin = circle.adminUid == currentUserId
     var selectedFilter by remember { mutableStateOf("All") }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(POST_TAGS) { tag ->
-                FilterChip(
-                    selected = selectedFilter == tag,
-                    onClick = { selectedFilter = tag },
-                    label = { Text(tag) },
-                    modifier = Modifier.testTag("feed_filter_${tag.lowercase()}"),
-                )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 96.dp),
+    ) {
+        // Instagram / Snapchat 24h Stories & Snaps Tray
+        item(key = "stories_tray_item") {
+            StoriesTray(
+                currentUserId = currentUserId,
+                currentUserDisplayName = currentUserDisplayName,
+                groups = snapGroups,
+                onAddSnap = onAddSnap,
+                onOpenGroup = onOpenSnapGroup,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.7.dp)
+        }
+
+        // Clean category filter chips
+        item(key = "feed_filters") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(POST_TAGS) { tag ->
+                    FilterChip(
+                        selected = selectedFilter == tag,
+                        onClick = { selectedFilter = tag },
+                        label = { Text(tag) },
+                        modifier = Modifier.testTag("feed_filter_${tag.lowercase()}"),
+                    )
+                }
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (postsState) {
-                is UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                is UiState.Error -> EmptyStatePanel(
+        when (postsState) {
+            is UiState.Loading -> item(key = "feed_loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            is UiState.Error -> item(key = "feed_error") {
+                EmptyStatePanel(
                     icon = Icons.Filled.DynamicFeed,
                     title = "Couldn't load feed",
                     subtitle = postsState.message,
-                    modifier = Modifier.align(Alignment.Center),
                 )
-                is UiState.Success -> {
-                    val filtered = remember(postsState.data, selectedFilter) {
-                        if (selectedFilter == "All") postsState.data
-                        else postsState.data.filter { it.tag.equals(selectedFilter, ignoreCase = true) }
-                    }
-                    if (filtered.isEmpty()) {
+            }
+            is UiState.Success -> {
+                val filtered = if (selectedFilter == "All") postsState.data
+                else postsState.data.filter { it.tag.equals(selectedFilter, ignoreCase = true) }
+
+                if (filtered.isEmpty()) {
+                    item(key = "feed_empty") {
                         EmptyStatePanel(
                             icon = Icons.Filled.DynamicFeed,
                             title = if (selectedFilter == "All") "No posts yet" else "No $selectedFilter posts",
-                            subtitle = "Drop a campus update, meme, or weekend plan for your circle.",
-                            modifier = Modifier.align(Alignment.Center),
+                            subtitle = "Drop a campus update, meme, or weekend plan for your circle — or tap Add Snap above!",
                         )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            items(filtered, key = { it.id }) { post ->
-                                PostCard(
-                                    post = post,
-                                    currentUserId = currentUserId,
-                                    canDelete = post.authorId == currentUserId || isAdmin,
-                                    onLike = { onToggleLike(post.id) },
-                                    onComment = { onOpenComments(post) },
-                                    onDelete = { onDeletePost(post.id) },
-                                )
-                            }
-                        }
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { post ->
+                        PostCard(
+                            post = post,
+                            currentUserId = currentUserId,
+                            canDelete = post.authorId == currentUserId || isAdmin,
+                            onLike = { onToggleLike(post.id) },
+                            onComment = { onOpenComments(post) },
+                            onDelete = { onDeletePost(post.id) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                     }
                 }
             }
@@ -194,102 +220,110 @@ private fun PostCard(
         decodedBitmap = decodeBase64Bitmap(post.imageBase64)
     }
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 12.dp)
             .testTag("post_card_${post.id}"),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                AvatarCircle(name = post.authorName, size = 40.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = post.authorName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    )
-                    Text(
-                        text = "${formatRelativeTime(post.createdAt)} · ${post.tag}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (canDelete) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Filled.DeleteOutline,
-                            contentDescription = "Delete post",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                text = post.caption,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            decodedBitmap?.let { bmp ->
-                Spacer(Modifier.height(12.dp))
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Post photo by ${post.authorName}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
-                        .clip(RoundedCornerShape(16.dp)),
+        // Instagram-style header row
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            AvatarCircle(name = post.authorName, size = 36.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = post.authorName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                )
+                Text(
+                    text = "${post.tag} · ${formatRelativeTime(post.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onLike,
-                    modifier = Modifier.testTag("like_post_${post.id}"),
-                ) {
+            if (canDelete) {
+                IconButton(onClick = onDelete) {
                     Icon(
-                        imageVector = if (likedByMe) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (likedByMe) "Unlike post" else "Like post",
-                        tint = if (likedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${post.likesCount}",
-                        color = if (likedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                TextButton(
-                    onClick = onComment,
-                    modifier = Modifier.testTag("comment_post_${post.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChatBubbleOutline,
-                        contentDescription = "Open comments",
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = "Delete post",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${post.commentsCount}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+
+        // Edge-to-edge Instagram photo when attached
+        decodedBitmap?.let { bmp ->
+            Spacer(Modifier.height(4.dp))
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Post photo by ${post.authorName}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(4f / 4.2f),
+            )
+        }
+
+        // Action row (Heart, Comment)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) {
+            IconButton(
+                onClick = onLike,
+                modifier = Modifier.testTag("like_post_${post.id}"),
+            ) {
+                Icon(
+                    imageVector = if (likedByMe) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (likedByMe) "Unlike post" else "Like post",
+                    tint = if (likedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            IconButton(
+                onClick = onComment,
+                modifier = Modifier.testTag("comment_post_${post.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ChatBubbleOutline,
+                    contentDescription = "Open comments",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
+        // Likes + Caption block (Instagram style)
+        Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+            if (post.likesCount > 0L) {
+                Text(
+                    text = "${post.likesCount} ${if (post.likesCount == 1L) "like" else "likes"}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(3.dp))
+            }
+            Text(
+                text = "${post.authorName}  ${post.caption}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (post.commentsCount > 0L) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "View all ${post.commentsCount} ${if (post.commentsCount == 1L) "comment" else "comments"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
             }
         }
     }

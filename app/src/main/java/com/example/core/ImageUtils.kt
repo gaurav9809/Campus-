@@ -72,3 +72,35 @@ fun decodeBase64Bitmap(base64: String?): Bitmap? {
         null
     }
 }
+
+suspend fun bitmapToCompressedBase64(
+    bitmap: Bitmap,
+    maxEdgePx: Int = 720,
+    maxBytes: Int = 220_000,
+): String? = withContext(Dispatchers.IO) {
+    try {
+        val scaled = if (max(bitmap.width, bitmap.height) > maxEdgePx) {
+            val ratio = maxEdgePx.toFloat() / max(bitmap.width, bitmap.height).toFloat()
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        var quality = 82
+        do {
+            out.reset()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            quality -= 12
+        } while (out.size() > maxBytes && quality >= 30)
+        if (scaled !== bitmap) scaled.recycle()
+        val bytes = out.toByteArray()
+        if (bytes.size > maxBytes) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
+    } catch (_: Exception) {
+        null
+    }
+}

@@ -166,7 +166,48 @@ data class SharedReel(
     val thumbnailUrl: String? = null,
     val captionNote: String? = null,
     val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
     val likedByUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Snap(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val imageBase64: String = "",
+    val caption: String? = null,
+    val viewedByUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null,
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val expMs = expiresAt?.toDate()?.time ?: return false
+        return expMs <= nowMs
+    }
+
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val expMs = expiresAt?.toDate()?.time ?: return "24h left"
+        val diffMin = ((expMs - nowMs) / 60_000L).coerceAtLeast(0L)
+        return when {
+            diffMin <= 0L -> "Expired"
+            diffMin < 60L -> "${diffMin}m left"
+            else -> {
+                val hours = diffMin / 60L
+                val mins = diffMin % 60L
+                if (mins == 0L) "${hours}h left" else "${hours}h ${mins}m left"
+            }
+        }
+    }
+}
+
+data class SnapAuthorGroup(
+    val authorId: String,
+    val authorName: String,
+    val snaps: List<Snap>,
+    val hasUnseen: Boolean,
 )

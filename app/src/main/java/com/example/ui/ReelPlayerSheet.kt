@@ -1,8 +1,7 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -19,12 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,32 +40,61 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.example.core.findActivity
 import com.example.data.InstagramReelClient
 import com.example.data.SharedReel
 
 /**
- * Login-free in-app Instagram Reel viewer backed by a hardened WebView restricted strictly to
- * HTTPS Instagram embed hosts (no file://, no content://, no JS bridges, no arbitrary redirects).
+ * Sets FLAG_SECURE on the hosting Activity (and Dialog window if inside one) while composed,
+ * blocking screenshots and screen recording while viewing private circle reels.
+ */
+@Composable
+fun ReelWindowProtectionEffect() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    DisposableEffect(context, view) {
+        val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        val activityWindow = context.findActivity()?.window
+        val hadDialogFlag = dialogWindow?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
+        val hadActivityFlag = activityWindow?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
+
+        dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        activityWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+        onDispose {
+            if (!hadDialogFlag) dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (!hadActivityFlag) activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+}
+
+/**
+ * Reusable hardened view-only Instagram Reel WebView:
+ * - Strictly restricted to HTTPS Instagram embed/CDN hosts
+ * - Downloads blocked (DownloadListener no-op)
+ * - Long-press save/copy context menu disabled
+ * - No file:// or content:// access, no JS bridges, no popups
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun ReelPlayerDialog(
-    reel: SharedReel,
-    onDismiss: () -> Unit,
+fun ViewOnlyReelWebView(
+    reelUrl: String,
+    modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val parsed = remember(reel.reelUrl) { InstagramReelClient.parseAndValidateReelUrl(reel.reelUrl) }
+    val parsed = remember(reelUrl) { InstagramReelClient.parseAndValidateReelUrl(reelUrl) }
     val embedUrl = remember(parsed) { parsed?.let { InstagramReelClient.buildSafeEmbedUrl(it) } }
-    var isPageLoading by remember { mutableStateOf(true) }
+    var isPageLoading by remember(embedUrl) { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(embedUrl) {
         onDispose {
             webViewRef?.stopLoading()
             webViewRef?.destroy()
@@ -73,10 +102,100 @@ fun ReelPlayerDialog(
         }
     }
 
+    if (embedUrl == null) {
+        Box(
+            modifier = modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Invalid Instagram Reel link.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        return
+    }
+
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    isLongClickable = false
+                    isHapticFeedbackEnabled = false
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    setOnLongClickListener { true }
+                    setDownloadListener { _, _, _, _, _ ->
+                        // View-only mode: downloads are intentionally disabled.
+                    }
+                    settings.apply {
+                        javaScriptEnabled = true // Needed for Instagram's public embed player
+                        domStorageEnabled = true
+                        mediaPlaybackRequiresUserGesture = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        setSupportMultipleWindows(false)
+                        builtInZoomControls = false
+                        displayZoomControls = false
+                    }
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            // Never leave the app or navigate off Instagram's HTTPS embed hosts.
+                            val target = request?.url?.toString()
+                            if (!InstagramReelClient.isAllowedWebViewUrl(target)) return true
+                            // Block navigating to raw download endpoints or external login pages outside /embed/
+                            val lower = target.orEmpty().lowercase()
+                            if (lower.contains("/accounts/login") || lower.contains("dl=1")) return true
+                            return false
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            isPageLoading = false
+                        }
+                    }
+                    loadUrl(embedUrl)
+                    webViewRef = this
+                }
+            },
+            update = { view ->
+                if (view.url != embedUrl && isPageLoading) {
+                    view.loadUrl(embedUrl)
+                }
+            },
+        )
+
+        if (isPageLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .align(Alignment.TopCenter),
+            )
+        }
+    }
+}
+
+/**
+ * Full-screen view-only Reel dialog (used when tapping a Reel link inside encrypted group chat).
+ */
+@Composable
+fun ReelPlayerDialog(
+    reel: SharedReel,
+    onDismiss: () -> Unit,
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        ReelWindowProtectionEffect()
+
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier
@@ -97,76 +216,42 @@ fun ReelPlayerDialog(
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "Close reel player")
                     }
-                    Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                    ) {
                         Text(
                             text = reel.title.ifBlank { "Instagram Reel" },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = "No-login embed player",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val safeUrl = parsed?.canonicalUrl ?: return@IconButton
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                            runCatching { context.startActivity(intent) }
-                        },
-                        modifier = Modifier.testTag("open_reel_external_button"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in browser")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "View-only · No downloads",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                     }
                 }
 
-                if (isPageLoading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-                }
-
-                if (embedUrl == null) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Invalid Instagram Reel URL.", color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.apply {
-                                    javaScriptEnabled = true // Needed for Instagram's public embed player
-                                    domStorageEnabled = true
-                                    mediaPlaybackRequiresUserGesture = false
-                                    allowFileAccess = false
-                                    allowContentAccess = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    setSupportMultipleWindows(false)
-                                }
-                                webChromeClient = WebChromeClient()
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
-                                        val target = request?.url?.toString()
-                                        return !InstagramReelClient.isAllowedWebViewUrl(target)
-                                    }
-
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        isPageLoading = false
-                                    }
-                                }
-                                loadUrl(embedUrl)
-                                webViewRef = this
-                            }
-                        },
-                    )
-                }
+                ViewOnlyReelWebView(
+                    reelUrl = reel.reelUrl,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
 
                 if (!reel.captionNote.isNullOrBlank()) {
                     Surface(

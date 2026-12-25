@@ -135,11 +135,28 @@
         "thumbnailUrl": { "type": "string" },
         "captionNote": { "type": "string" },
         "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
         "likedByUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sharedByUid", "sharedByName", "reelUrl", "shortcode", "title", "authorHandle", "likesCount", "likedByUids", "createdAt", "updatedAt"]
+    },
+    "Snap": {
+      "title": "Snap",
+      "description": "24-hour ephemeral Snapchat/Instagram-style story snap shared inside the circle.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "caption": { "type": "string" },
+        "viewedByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "imageBase64", "viewedByUids", "createdAt", "updatedAt", "expiresAt"]
     }
   },
   "firestore": {
@@ -178,6 +195,14 @@
     "/circles/{circleId}/reels/{reelId}": {
       "schema": "SharedReel",
       "description": "Instagram Reels shared into the circle."
+    },
+    "/circles/{circleId}/reels/{reelId}/comments/{commentId}": {
+      "schema": "PostComment",
+      "description": "Comments posted by circle members on a shared reel."
+    },
+    "/circles/{circleId}/snaps/{snapId}": {
+      "schema": "Snap",
+      "description": "24-hour ephemeral snaps/stories auto-expiring after 24 hours."
     }
   }
 }

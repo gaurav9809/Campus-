@@ -13,6 +13,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
+import java.util.Date
 import javax.crypto.SecretKey
 
 class CircleRepository(
@@ -709,6 +711,7 @@ class CircleRepository(
                 "thumbnailUrl" to metadata.thumbnailUrl?.take(1000),
                 "captionNote" to note,
                 "likesCount" to 0L,
+                "commentsCount" to 0L,
                 "likedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
@@ -768,5 +771,195 @@ class CircleRepository(
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
+    }
+
+    fun observeReelComments(circleId: String, reelId: String, currentUserId: String): Flow<List<PostComment>> = flow {
+        val path = "circles/$circleId/reels/$reelId/comments"
+        emitAll(
+            db.collection("circles").document(circleId).collection("reels")
+                .document(reelId).collection("comments")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, currentUserId)
+        )
+    }
+
+    suspend fun addReelComment(circleId: String, reelId: String, text: String): Result<Unit> {
+        val path = "circles/$circleId/reels/$reelId/comments"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim()
+            require(cleanText.length in 1..400) { "Comment must be 1–400 characters." }
+
+            val reelRef = db.collection("circles").document(circleId).collection("reels").document(reelId)
+            val commentRef = reelRef.collection("comments").document()
+            val batch = db.batch()
+            batch.set(
+                commentRef,
+                mapOf(
+                    "authorId" to uid,
+                    "authorName" to displayNameOrFallback(),
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.update(
+                reelRef,
+                mapOf(
+                    "commentsCount" to FieldValue.increment(1),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteReelComment(circleId: String, reelId: String, commentId: String): Result<Unit> {
+        val path = "circles/$circleId/reels/$reelId/comments/$commentId"
+        return try {
+            requireUserId()
+            val reelRef = db.collection("circles").document(circleId).collection("reels").document(reelId)
+            val commentRef = reelRef.collection("comments").document(commentId)
+            db.runTransaction { tx ->
+                val reelSnap = tx.get(reelRef)
+                val currentCount = reelSnap.getLong("commentsCount") ?: 0L
+                val nextCount = (currentCount - 1L).coerceAtLeast(0L)
+                tx.delete(commentRef)
+                tx.update(
+                    reelRef,
+                    mapOf(
+                        "commentsCount" to nextCount,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- 24-Hour Ephemeral Snaps / Stories ----
+
+    fun observeSnaps(circleId: String, currentUserId: String): Flow<List<Snap>> = flow {
+        val path = "circles/$circleId/snaps"
+        emitAll(
+            db.collection("circles").document(circleId).collection("snaps")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limitToLast(100)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Snap::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, currentUserId)
+        )
+    }
+
+    suspend fun createSnap(
+        circleId: String,
+        imageBase64: String,
+        caption: String?,
+    ): Result<Unit> {
+        val path = "circles/$circleId/snaps"
+        return try {
+            val uid = requireUserId()
+            require(imageBase64.isNotBlank() && imageBase64.length <= 300_000) {
+                "Snap image is too large. Please pick a smaller photo."
+            }
+            val cleanCaption = caption?.trim()?.take(180)?.ifBlank { null }
+            val expiresAt = Timestamp(Date(System.currentTimeMillis() + SNAP_TTL_MS))
+            val payload = mapOf(
+                "authorId" to uid,
+                "authorName" to displayNameOrFallback(),
+                "imageBase64" to imageBase64,
+                "caption" to cleanCaption,
+                "viewedByUids" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+                "expiresAt" to expiresAt,
+            ).filterValues { it != null }
+            db.collection("circles").document(circleId).collection("snaps").document().set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markSnapViewed(circleId: String, snapId: String): Result<Unit> {
+        val path = "circles/$circleId/snaps/$snapId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("circles").document(circleId).collection("snaps").document(snapId)
+            db.runTransaction { tx ->
+                val doc = tx.get(ref)
+                if (!doc.exists()) return@runTransaction
+                val viewers = (doc.get("viewedByUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.toMutableList() ?: mutableListOf()
+                if (uid !in viewers && viewers.size < 50) {
+                    viewers.add(uid)
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "viewedByUids" to viewers,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSnap(circleId: String, snapId: String): Result<Unit> {
+        val path = "circles/$circleId/snaps/$snapId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("snaps").document(snapId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredSnaps(circleId: String, expiredSnapIds: List<String>) {
+        if (expiredSnapIds.isEmpty()) return
+        try {
+            val batch = db.batch()
+            val snapsCol = db.collection("circles").document(circleId).collection("snaps")
+            expiredSnapIds.take(25).forEach { id ->
+                batch.delete(snapsCol.document(id))
+            }
+            batch.commit().await()
+        } catch (_: Exception) {
+            // Best-effort opportunistic purge; expired snaps are already hidden in UI.
+        }
+    }
+
+    private companion object {
+        const val SNAP_TTL_MS = 24L * 60L * 60L * 1000L
     }
 }

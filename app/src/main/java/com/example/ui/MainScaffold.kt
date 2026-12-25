@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -69,6 +71,7 @@ import com.example.core.UiState
 import com.example.core.signOutUser
 import com.example.data.CircleRepository
 import com.example.data.MemberStatus
+import com.example.ui.theme.AppThemeOption
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
@@ -89,6 +92,8 @@ enum class AppTab(
 fun MainAppHost(
     currentUserId: String,
     displayName: String,
+    currentTheme: AppThemeOption,
+    onSelectTheme: (AppThemeOption) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,7 +127,11 @@ fun MainAppHost(
     val commentsState by vm.commentsState.collectAsStateWithLifecycle()
     val selectedPostForComments by vm.selectedPostForComments.collectAsStateWithLifecycle()
     val reelsState by vm.reelsState.collectAsStateWithLifecycle()
+    val reelCommentsState by vm.reelCommentsState.collectAsStateWithLifecycle()
+    val selectedReelForComments by vm.selectedReelForComments.collectAsStateWithLifecycle()
     val activeReelForPlayer by vm.activeReelForPlayer.collectAsStateWithLifecycle()
+    val snapGroups by vm.snapGroupsState.collectAsStateWithLifecycle()
+    val activeSnapAuthorId by vm.activeSnapGroupAuthorId.collectAsStateWithLifecycle()
     val showCircleSwitcher by vm.showCircleSwitcher.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
@@ -133,9 +142,11 @@ fun MainAppHost(
         }
     }
 
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.CHAT) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.FEED) }
     var showCreatePostDialog by remember { mutableStateOf(false) }
     var showShareReelDialog by remember { mutableStateOf(false) }
+    var showCreateSnapDialog by remember { mutableStateOf(false) }
+    var showThemePickerSheet by remember { mutableStateOf(false) }
 
     val handleSignOut: () -> Unit = {
         signOutUser(
@@ -145,12 +156,12 @@ fun MainAppHost(
         )
     }
 
-    // Back from secondary tabs returns to Chat tab first
-    BackHandler(enabled = showCircleSwitcher || currentTab != AppTab.CHAT) {
+    // Back from secondary tabs returns to Feed tab first (Instagram home)
+    BackHandler(enabled = showCircleSwitcher || currentTab != AppTab.FEED) {
         if (showCircleSwitcher) {
             vm.openCircleSwitcher(false)
         } else {
-            currentTab = AppTab.CHAT
+            currentTab = AppTab.FEED
         }
     }
 
@@ -236,19 +247,39 @@ fun MainAppHost(
                                 title = {
                                     Column {
                                         Text(
-                                            text = circle.name,
+                                            text = if (currentTab == AppTab.FEED) "CampusCircle" else circle.name,
                                             style = MaterialTheme.typography.titleLarge,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${circle.memberUids.size} members · ${currentTab.label}",
+                                            text = "${circle.name} · ${circle.memberUids.size} members",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 },
                                 actions = {
+                                    IconButton(
+                                        onClick = { showCreateSnapDialog = true },
+                                        modifier = Modifier.testTag("top_bar_add_snap_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = "Send a 24h Snap",
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showThemePickerSheet = true },
+                                        modifier = Modifier.testTag("top_bar_theme_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Palette,
+                                            contentDescription = "Change theme",
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { vm.openCircleSwitcher(true) },
                                         modifier = Modifier.testTag("open_circle_switcher_button"),
@@ -260,7 +291,7 @@ fun MainAppHost(
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    containerColor = MaterialTheme.colorScheme.background,
                                 ),
                             )
                         },
@@ -277,14 +308,17 @@ fun MainAppHost(
                                     )
                                 }
                                 AppTab.REELS -> {
-                                    ExtendedFloatingActionButton(
-                                        onClick = { showShareReelDialog = true },
-                                        icon = { Icon(Icons.Filled.AddLink, contentDescription = null) },
-                                        text = { Text("Share Reel") },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.testTag("fab_share_reel"),
-                                    )
+                                    val hasReels = (reelsState as? UiState.Success)?.data?.isNotEmpty() == true
+                                    if (!hasReels) {
+                                        ExtendedFloatingActionButton(
+                                            onClick = { showShareReelDialog = true },
+                                            icon = { Icon(Icons.Filled.AddLink, contentDescription = null) },
+                                            text = { Text("Share Reel") },
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.testTag("fab_share_reel"),
+                                        )
+                                    }
                                 }
                                 else -> {}
                             }
@@ -333,11 +367,15 @@ fun MainAppHost(
                                 AppTab.FEED -> FeedScreen(
                                     circle = circle,
                                     currentUserId = currentUserId,
+                                    currentUserDisplayName = displayName,
+                                    snapGroups = snapGroups,
                                     postsState = postsState,
                                     commentsState = commentsState,
                                     selectedPostForComments = selectedPostForComments,
                                     showCreateDialog = showCreatePostDialog,
                                     isBusy = isBusy,
+                                    onAddSnap = { showCreateSnapDialog = true },
+                                    onOpenSnapGroup = { vm.openSnapGroup(it.authorId) },
                                     onDismissCreateDialog = { showCreatePostDialog = false },
                                     onCreatePost = { cap, tag, img -> vm.createPost(cap, tag, img) },
                                     onToggleLike = { vm.togglePostLike(it) },
@@ -349,17 +387,23 @@ fun MainAppHost(
                                     circle = circle,
                                     currentUserId = currentUserId,
                                     reelsState = reelsState,
+                                    commentsState = reelCommentsState,
+                                    selectedReelForComments = selectedReelForComments,
                                     showShareDialog = showShareReelDialog,
                                     isBusy = isBusy,
+                                    onOpenShareDialog = { showShareReelDialog = true },
                                     onDismissShareDialog = { showShareReelDialog = false },
                                     onShareReel = { url, note, toChat -> vm.shareInstagramReel(url, note, toChat) },
-                                    onWatchReel = { vm.openReelPlayer(it) },
                                     onToggleLike = { vm.toggleReelLike(it) },
                                     onDeleteReel = { vm.deleteReel(it) },
+                                    onOpenComments = { vm.openReelComments(it) },
+                                    onAddComment = { reelId, text -> vm.addReelComment(reelId, text) },
+                                    onDeleteComment = { reelId, commentId -> vm.deleteReelComment(reelId, commentId) },
                                 )
                                 AppTab.CIRCLE -> CircleScreen(
                                     circle = circle,
                                     currentUserId = currentUserId,
+                                    currentTheme = currentTheme,
                                     deviceFingerprint = deviceFingerprint,
                                     inviteCodeDoc = inviteCodeDoc,
                                     membersState = membersState,
@@ -368,6 +412,7 @@ fun MainAppHost(
                                     onRemoveMember = { vm.removeOrDeclineMember(it) },
                                     onRotateCode = { vm.rotateInviteCode() },
                                     onToggleInviteActive = { vm.toggleInviteActive(it) },
+                                    onOpenThemePicker = { showThemePickerSheet = true },
                                     onOpenCircleSwitcher = { vm.openCircleSwitcher(true) },
                                     onSignOut = handleSignOut,
                                     onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
@@ -384,6 +429,40 @@ fun MainAppHost(
         ReelPlayerDialog(
             reel = activeReelForPlayer!!,
             onDismiss = { vm.openReelPlayer(null) },
+        )
+    }
+
+    if (showCreateSnapDialog) {
+        CreateSnapDialog(
+            isBusy = isBusy,
+            onDismiss = { showCreateSnapDialog = false },
+            onSendSnap = { base64, caption ->
+                vm.createSnap(base64, caption)
+                showCreateSnapDialog = false
+            },
+        )
+    }
+
+    val activeSnapGroup = remember(activeSnapAuthorId, snapGroups) {
+        activeSnapAuthorId?.let { id -> snapGroups.firstOrNull { it.authorId == id } }
+    }
+    if (activeSnapGroup != null) {
+        SnapViewerDialog(
+            group = activeSnapGroup,
+            currentUserId = currentUserId,
+            isAdmin = activeCircle?.adminUid == currentUserId,
+            onDismiss = { vm.openSnapGroup(null) },
+            onViewed = { snapId -> vm.markSnapViewed(snapId) },
+            onDelete = { snapId -> vm.deleteSnap(snapId) },
+            onReply = { snap, replyText -> vm.replyToSnap(snap, replyText) },
+        )
+    }
+
+    if (showThemePickerSheet) {
+        ThemePickerSheet(
+            currentTheme = currentTheme,
+            onSelectTheme = onSelectTheme,
+            onDismiss = { showThemePickerSheet = false },
         )
     }
 }

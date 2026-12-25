@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -56,12 +57,14 @@ import com.example.data.MemberRole
 import com.example.data.MemberStatus
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.SecurityPill
+import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @Composable
 fun CircleScreen(
     circle: Circle,
     currentUserId: String,
+    currentTheme: AppThemeOption,
     deviceFingerprint: String,
     inviteCodeDoc: InviteCodeDoc?,
     membersState: UiState<List<CircleMember>>,
@@ -70,6 +73,7 @@ fun CircleScreen(
     onRemoveMember: (CircleMember) -> Unit,
     onRotateCode: () -> Unit,
     onToggleInviteActive: (Boolean) -> Unit,
+    onOpenThemePicker: () -> Unit,
     onOpenCircleSwitcher: () -> Unit,
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -180,6 +184,50 @@ fun CircleScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Generate new code (invalidates old)")
                         }
+                    }
+                }
+            }
+        }
+
+        // App Theme Card
+        item(key = "theme_card") {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column {
+                            Text("App Theme", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${currentTheme.displayName} · ${currentTheme.subtitle}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenThemePicker,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("circle_theme_picker_button"),
+                    ) {
+                        Text("Change")
                     }
                 }
             }

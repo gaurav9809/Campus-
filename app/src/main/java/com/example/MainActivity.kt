@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,14 +38,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ThemePreferences
 import com.example.ui.AuthScreen
 import com.example.ui.MainAppHost
+import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.CampusCircleTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,8 +57,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val initError = ensureFirebaseInitialized(this)
         setContent {
-            CampusCircleTheme {
-                AppContent(initialError = initError)
+            val scope = rememberCoroutineScope()
+            val selectedTheme by ThemePreferences.observeTheme(this)
+                .collectAsStateWithLifecycle(initialValue = AppThemeOption.MIDNIGHT)
+            CampusCircleTheme(themeOption = selectedTheme) {
+                AppContent(
+                    initialError = initError,
+                    currentTheme = selectedTheme,
+                    onSelectTheme = { option ->
+                        scope.launch { ThemePreferences.saveTheme(this@MainActivity, option) }
+                    },
+                )
             }
         }
     }
@@ -79,7 +93,11 @@ private fun ensureFirebaseInitialized(context: Context): String? {
 }
 
 @Composable
-private fun AppContent(initialError: String?) {
+private fun AppContent(
+    initialError: String?,
+    currentTheme: AppThemeOption,
+    onSelectTheme: (AppThemeOption) -> Unit,
+) {
     val context = LocalContext.current
     var initError by remember { mutableStateOf(initialError) }
     var retryTick by remember { mutableStateOf(0) }
@@ -138,6 +156,8 @@ private fun AppContent(initialError: String?) {
             MainAppHost(
                 currentUserId = uid,
                 displayName = displayName,
+                currentTheme = currentTheme,
+                onSelectTheme = onSelectTheme,
             )
         }
     }
