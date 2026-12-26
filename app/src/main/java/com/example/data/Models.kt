@@ -157,7 +157,7 @@ data class Post(
     }
 
     fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
-        val expMs = expiresAt?.toDate()?.time ?: return "10h auto-delete"
+        val expMs = expiresAt?.toDate()?.time ?: return "24h auto-delete"
         val diffMin = ((expMs - nowMs) / 60_000L).coerceAtLeast(0L)
         return when {
             diffMin <= 0L -> "Expired"

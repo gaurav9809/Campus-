@@ -13,16 +13,22 @@ private val Context.themeDataStore by preferencesDataStore(name = "campus_circle
 
 object ThemePreferences {
     private val THEME_KEY = stringPreferencesKey("selected_theme")
+    private val THEME_MIGRATED_AURORA_KEY = booleanPreferencesKey("aurora_default_v1")
     private val IG_REELS_ONLY_MODE_KEY = booleanPreferencesKey("ig_reels_only_mode")
 
     fun observeTheme(context: Context): Flow<AppThemeOption> =
         context.applicationContext.themeDataStore.data.map { prefs ->
-            AppThemeOption.fromKey(prefs[THEME_KEY])
+            if (prefs[THEME_MIGRATED_AURORA_KEY] != true) {
+                AppThemeOption.AURORA
+            } else {
+                AppThemeOption.fromKey(prefs[THEME_KEY])
+            }
         }
 
     suspend fun saveTheme(context: Context, option: AppThemeOption) {
         context.applicationContext.themeDataStore.edit { prefs ->
             prefs[THEME_KEY] = option.name
+            prefs[THEME_MIGRATED_AURORA_KEY] = true
         }
     }
 

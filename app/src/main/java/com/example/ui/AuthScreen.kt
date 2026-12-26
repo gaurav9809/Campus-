@@ -159,7 +159,11 @@ fun AuthScreen(
                 style = MaterialTheme.typography.displaySmall.copy(
                     fontWeight = FontWeight.ExtraBold,
                     brush = Brush.linearGradient(
-                        colors = listOf(IgYellow, IgOrange, IgPink, IgPurple)
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.tertiary,
+                            MaterialTheme.colorScheme.secondary,
+                        )
                     ),
                 ),
                 textAlign = TextAlign.Center,

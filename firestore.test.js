@@ -225,9 +225,9 @@ test("Posts, comments, and Instagram Reels enforce schema and member-only access
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
 
-  // Valid 10h expiring post
-  const expires10h = new Date(Date.now() + 10 * 60 * 60 * 1000);
+  // Valid 24h expiring post
   const expires24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const expires48h = new Date(Date.now() + 48 * 60 * 60 * 1000);
   await assertSucceeds(
     aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").set({
       authorId: ALICE_UID,
@@ -239,22 +239,22 @@ test("Posts, comments, and Instagram Reels enforce schema and member-only access
       likedByUids: [],
       createdAt: ts,
       updatedAt: ts,
-      expiresAt: expires10h,
+      expiresAt: expires24h,
     })
   );
-  // Reject post lasting longer than 11 hours
+  // Reject post lasting longer than 25 hours
   await assertFails(
     aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_too_long").set({
       authorId: ALICE_UID,
       authorName: "Alice",
-      caption: "Should fail 24h expiry",
+      caption: "Should fail 48h expiry",
       tag: "Campus",
       likesCount: 0,
       commentsCount: 0,
       likedByUids: [],
       createdAt: ts,
       updatedAt: ts,
-      expiresAt: expires24h,
+      expiresAt: expires48h,
     })
   );
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("posts").get());

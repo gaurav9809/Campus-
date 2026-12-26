@@ -507,7 +507,7 @@ class MainAppViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
-                _events.tryEmit("Posted! Auto-deletes in 10 hours.")
+                _events.tryEmit("Posted! Auto-deletes in 24 hours.")
             }.onFailure { err ->
                 _events.tryEmit(friendlyFirestoreMessage(err))
             }

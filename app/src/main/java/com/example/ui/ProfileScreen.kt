@@ -455,7 +455,7 @@ fun ProfileScreen(
                     selected = selectedGridTab == 0,
                     onClick = { selectedGridTab = 0 },
                     icon = { Icon(Icons.Filled.GridOn, contentDescription = "My posts") },
-                    text = { Text("Posts (10h)") },
+                    text = { Text("Posts (24h)") },
                     modifier = Modifier.testTag("profile_tab_posts"),
                 )
                 Tab(
@@ -474,7 +474,7 @@ fun ProfileScreen(
                     EmptyStatePanel(
                         icon = Icons.Filled.GridOn,
                         title = "No active posts",
-                        subtitle = "Your posts appear in this Instagram-style grid and auto-delete after 10 hours.",
+                        subtitle = "Your posts appear in this Instagram-style grid and auto-delete after 24 hours.",
                     )
                 }
             } else {

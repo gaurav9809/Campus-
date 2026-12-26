@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddLink
@@ -139,6 +141,7 @@ fun ReelsScreen(
     onBroadcastReel: (SharedReel) -> Unit = {},
     onStopBroadcast: () -> Unit = {},
     onImmersiveChanged: (Boolean) -> Unit = {},
+    onBackToFeed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAdmin = circle.adminUid == currentUserId || isAppCreator
@@ -146,9 +149,13 @@ fun ReelsScreen(
     val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
     var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
     var isBrowserImmersive by remember { mutableStateOf(false) }
+    val hasCircleReels = (reelsState as? UiState.Success)?.data?.isNotEmpty() == true
+    val isCircleReelsFullScreen = tabMode == ReelsTabMode.CIRCLE_REELS && hasCircleReels
 
-    LaunchedEffect(tabMode, isBrowserImmersive) {
-        onImmersiveChanged(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserImmersive)
+    LaunchedEffect(tabMode, isBrowserImmersive, isCircleReelsFullScreen) {
+        onImmersiveChanged(
+            (tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserImmersive) || isCircleReelsFullScreen
+        )
     }
 
     if (!accessAllowed) {
@@ -172,17 +179,37 @@ fun ReelsScreen(
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Sleek floating dark glass Circle Reels | My Instagram segmented pill switch
         if (!(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserImmersive)) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (isCircleReelsFullScreen) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    IconButton(
+                        onClick = onBackToFeed,
+                        modifier = Modifier.testTag("circle_reels_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Feed",
+                            tint = Color.White,
+                        )
+                    }
+                }
+            }
             Surface(
                 color = Color.White.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(50.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             ) {
                 Row(
                     modifier = Modifier
@@ -335,6 +362,7 @@ fun ReelsScreen(
 
                     VerticalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 0,
                         key = { index -> reels[index].id },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) { page ->
@@ -631,7 +659,8 @@ private fun ReelFeedPage(
                         colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                     )
                 )
-                .padding(start = 14.dp, end = 72.dp, top = 28.dp, bottom = 14.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 14.dp, end = 76.dp, top = 28.dp, bottom = 16.dp)
                 .align(Alignment.BottomStart),
         ) {
             Text(
@@ -666,6 +695,7 @@ private fun ReelFeedPage(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(end = 10.dp, bottom = 16.dp),
         ) {
             ReelRailButton(

@@ -115,10 +115,11 @@ fun LiquidGlassNavBar(
             )
         )
     } else {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.98f),
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.20f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
             )
         )
     }
@@ -131,10 +132,10 @@ fun LiquidGlassNavBar(
             )
         )
     } else {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                Color.White,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.32f),
             )
         )
     }

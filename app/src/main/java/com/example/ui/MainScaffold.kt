@@ -518,6 +518,7 @@ fun MainAppHost(
                                     onBroadcastReel = { vm.broadcastReelToAll(it) },
                                     onStopBroadcast = { vm.stopBroadcastReel() },
                                     onImmersiveChanged = { isImmersiveReelsActive = it },
+                                    onBackToFeed = { currentTab = AppTab.FEED },
                                 )
                                 AppTab.CHAT -> ChatScreen(
                                     circle = circle,

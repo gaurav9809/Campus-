@@ -141,7 +141,7 @@ service cloud.firestore {
              (!('expiresAt' in data) || (
                data.expiresAt is timestamp &&
                data.expiresAt > data.createdAt &&
-               data.expiresAt <= data.createdAt + duration.value(11, 'h')
+               data.expiresAt <= data.createdAt + duration.value(25, 'h')
              ));
     }
 
@@ -375,7 +375,7 @@ service cloud.firestore {
                          incoming().commentsCount == 0 &&
                          incoming().likedByUids.size() == 0 &&
                          incoming().expiresAt > request.time &&
-                         incoming().expiresAt <= request.time + duration.value(11, 'h') &&
+                         incoming().expiresAt <= request.time + duration.value(25, 'h') &&
                          incoming().keys().hasAll(['authorId', 'authorName', 'caption', 'tag', 'likesCount', 'commentsCount', 'likedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
                          incoming().keys().hasOnly(['authorId', 'authorName', 'caption', 'tag', 'imageBase64', 'likesCount', 'commentsCount', 'likedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
                          isValidPost(incoming());

@@ -70,6 +70,28 @@ import com.example.data.InstagramReelClient
 import com.example.data.SharedReel
 
 /**
+ * Makes Instagram's /embed/ Reel fill the entire Circle Reels viewport edge-to-edge on pure black,
+ * stripping heavy backdrop blurs and white embed borders so Circle Reels feel native and smooth.
+ */
+internal const val FULLSCREEN_EMBED_REEL_JS =
+    "try{" +
+        "var de=document.documentElement;" +
+        "if(de.style.colorScheme!=='dark'){de.style.colorScheme='dark';}" +
+        "var id='loopin-embed-full-style';" +
+        "if(!document.getElementById(id)){" +
+        "var s=document.createElement('style');s.id=id;" +
+        "s.textContent='" +
+        "html,body{margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important;width:100vw!important;height:100vh!important;}" +
+        ".EmbedFrame,.Embed,.Content,iframe,video{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#000!important;}" +
+        ".Header,.Footer,.HoverCard,.Caption,.SocialProof,.Feedback,.EmbedSidecar{display:none!important;}" +
+        "video{object-fit:cover!important;transform:translateZ(0);backface-visibility:hidden;}" +
+        "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}" +
+        "';" +
+        "(document.head||de).appendChild(s);" +
+        "}" +
+        "}catch(e){}"
+
+/**
  * Sets FLAG_SECURE on the hosting Activity (and Dialog window if inside one) while composed,
  * blocking screenshots and screen recording while viewing private circle reels.
  */
@@ -195,19 +217,13 @@ fun ViewOnlyReelWebView(
 
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 hasCommittedVisible = true
-                                view?.evaluateJavascript(
-                                    "try{document.documentElement.style.colorScheme='dark';}catch(e){}",
-                                    null,
-                                )
+                                view?.evaluateJavascript(FULLSCREEN_EMBED_REEL_JS, null)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isPageLoading = false
                                 hasCommittedVisible = true
-                                view?.evaluateJavascript(
-                                    "try{document.documentElement.style.colorScheme='dark';}catch(e){}",
-                                    null,
-                                )
+                                view?.evaluateJavascript(FULLSCREEN_EMBED_REEL_JS, null)
                             }
 
                             override fun onReceivedError(

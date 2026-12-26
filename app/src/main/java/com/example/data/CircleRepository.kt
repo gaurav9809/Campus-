@@ -1139,7 +1139,7 @@ class CircleRepository(
 
     companion object {
         const val APP_ADMIN_EMAIL = "jangidgaurav184@gmail.com"
-        const val POST_TTL_MS = 10L * 60L * 60L * 1000L
+        const val POST_TTL_MS = 24L * 60L * 60L * 1000L
         const val SNAP_TTL_MS = 24L * 60L * 60L * 1000L
     }
 }

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,7 +75,7 @@ import coil.compose.AsyncImage
 import com.example.core.ImagePresets
 import com.example.core.UiState
 import com.example.core.decodeBase64Bitmap
-import com.example.core.uriToCompressedBase64
+import com.example.core.uriToPostBase64Result
 import com.example.data.Circle
 import com.example.data.CircleMember
 import com.example.data.Post
@@ -142,7 +144,25 @@ fun FeedScreen(
                     FilterChip(
                         selected = selectedFilter == tag,
                         onClick = { selectedFilter = tag },
-                        label = { Text(tag) },
+                        label = {
+                            Text(
+                                text = tag,
+                                fontWeight = if (selectedFilter == tag) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        },
+                        shape = RoundedCornerShape(50.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedFilter == tag,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
                         modifier = Modifier.testTag("feed_filter_${tag.lowercase()}"),
                     )
                 }
@@ -191,7 +211,6 @@ fun FeedScreen(
                             onComment = { onOpenComments(post) },
                             onDelete = { onDeletePost(post.id) },
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                     }
                 }
             }
@@ -238,11 +257,21 @@ private fun PostCard(
         decodedBitmap = decodeBase64Bitmap(post.imageBase64)
     }
 
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("post_card_${post.id}"),
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 12.dp)
-            .testTag("post_card_${post.id}"),
+            .padding(top = 8.dp, bottom = 12.dp),
     ) {
         // Instagram-style header row
         Row(
@@ -295,7 +324,9 @@ private fun PostCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(4f / 4.2f),
+                    .padding(horizontal = 10.dp)
+                    .aspectRatio(4f / 4.2f)
+                    .clip(RoundedCornerShape(18.dp)),
             )
         }
 
@@ -356,6 +387,7 @@ private fun PostCard(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -382,19 +414,15 @@ private fun CreatePostDialog(
             photoError = null
             encodingPhoto = true
             scope.launch {
-                val b64 = uriToCompressedBase64(
-                    context = context,
-                    uri = uri,
-                    maxEdgePx = ImagePresets.POST_MAX_EDGE_PX,
-                    maxBytes = ImagePresets.POST_MAX_BYTES,
-                )
+                uriToPostBase64Result(context = context, uri = uri)
+                    .onSuccess { b64 ->
+                        encodedImage = b64
+                    }
+                    .onFailure { err ->
+                        pickedUri = null
+                        photoError = err.message ?: "Could not prepare this photo. Try another image."
+                    }
                 encodingPhoto = false
-                if (b64 != null) {
-                    encodedImage = b64
-                } else {
-                    pickedUri = null
-                    photoError = "Could not compress under 1 MB limit. Try another photo."
-                }
             }
         }
     }
@@ -405,7 +433,7 @@ private fun CreatePostDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecurityPill(
-                    text = "Auto-deletes after 10h · High-res up to ~1 MB",
+                    text = "Auto-deletes in 24h · Up to 10 MB",
                     icon = Icons.Filled.Schedule,
                     color = MaterialTheme.colorScheme.primary,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -483,7 +511,7 @@ private fun CreatePostDialog(
                     } else {
                         Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (pickedUri == null) "Attach Photo (optional)" else "Change Photo")
+                        Text(if (pickedUri == null) "Attach Photo (up to 10 MB)" else "Change Photo")
                     }
                 }
 

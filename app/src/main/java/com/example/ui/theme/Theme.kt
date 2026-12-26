@@ -33,7 +33,7 @@ enum class AppThemeOption(
         previewPrimary = AuroraPrimary,
         previewSecondary = AuroraSecondary,
         previewBg = AuroraBg,
-        storyRingColors = listOf(AuroraPrimary, AuroraTertiary, AuroraSecondary, Color(0xFFFFB27E)),
+        storyRingColors = listOf(AuroraPrimary, AuroraTertiary, AuroraSecondary, AuroraPeach),
     ),
     MIDNIGHT(
         displayName = "Insta Dark",
@@ -92,7 +92,7 @@ enum class AppThemeOption(
 
     companion object {
         fun fromKey(raw: String?): AppThemeOption =
-            entries.firstOrNull { it.name == raw } ?: MIDNIGHT
+            entries.firstOrNull { it.name == raw } ?: AURORA
     }
 }
 
@@ -336,7 +336,7 @@ val CampusShapes = Shapes(
 
 @Composable
 fun CampusCircleTheme(
-    themeOption: AppThemeOption = AppThemeOption.MIDNIGHT,
+    themeOption: AppThemeOption = AppThemeOption.AURORA,
     content: @Composable () -> Unit
 ) {
     val colorScheme = themeOption.toColorScheme()
