@@ -37,7 +37,11 @@
 
 | Snaps | Reels | Chat | Profile |
 | :---: | :---: | :---: | :---: |
-| ![Snaps](screenshots/snaps.png) | ![Reels](screenshots/reels.png) | ![Chat](screenshots/chat.png) | ![Profile](screenshots/profile.png) |
+| ![Snaps](screenshots/snaps.png<img width="890" height="1953" alt="IMG_20261226_115502" src="https://github.com/user-attachments/assets/a8952917-c8b3-4488-b263-ad29c32d10ce" />
+<img width="908" height="1949" alt="IMG_20261226_115528" src="https://github.com/user-attachments/assets/16b7f30f-1788-45b9-93bb-68b1b41a4bdb" />
+<img width="886" height="1927" alt="IMG_20261226_115546" src="https://github.com/user-attachments/assets/c884f7c6-bab3-4178-87a6-3f4751977386" />
+<img width="874" height="1934" alt="IMG_20261226_115602" src="https://github.com/user-attachments/assets/05dcb9bf-9bd5-4cb1-9695-43112f41be71" />
+) | ![Reels](screenshots/reels.png) | ![Chat](screenshots/chat.png) | ![Profile](screenshots/profile.png) |
 
 ## Security & Privacy Notes
 - Keep `FLAG_SECURE` enabled in production builds.
