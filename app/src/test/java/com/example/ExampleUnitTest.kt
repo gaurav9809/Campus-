@@ -83,4 +83,21 @@ class ExampleUnitTest {
     assertNull(com.example.ui.encodeMediaBytesPayload("text/html", "PHNjcmlwdD4="))
     assertNull(com.example.ui.encodeMediaBytesPayload("image/gif", ""))
   }
+
+  @Test
+  fun instagramLoginAndReelsOnlyGuards_workAccurately() {
+    assertTrue(com.example.ui.isInstagramLoginOrAuthUrl("https://www.instagram.com/accounts/login/"))
+    assertTrue(com.example.ui.isInstagramLoginOrAuthUrl("https://www.instagram.com/challenge/123"))
+    assertFalse(com.example.ui.isLikelySignedInInstagramUrl("https://www.instagram.com/accounts/login/"))
+    assertTrue(com.example.ui.isLikelySignedInInstagramUrl("https://www.instagram.com/"))
+    assertTrue(com.example.ui.isLikelySignedInInstagramUrl("https://www.instagram.com/reels/"))
+    assertFalse(com.example.ui.isLikelySignedInInstagramUrl("https://evil.example.com/reels/"))
+
+    assertTrue(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/reels/"))
+    assertTrue(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/reel/AbCd123/"))
+    assertTrue(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/accounts/login/"))
+    assertFalse(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/"))
+    assertFalse(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/explore/"))
+    assertFalse(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/direct/inbox/"))
+  }
 }

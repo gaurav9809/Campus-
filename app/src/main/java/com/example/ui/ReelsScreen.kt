@@ -144,6 +144,7 @@ fun ReelsScreen(
     val hasToken = InstagramReelClient.hasOfficialAccessToken
     val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
     var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
+    var isBrowserFullScreen by remember { mutableStateOf(false) }
 
     if (!accessAllowed) {
         Box(
@@ -165,6 +166,7 @@ fun ReelsScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Sleek floating dark glass Circle Reels | My Instagram segmented pill switch
+        if (!(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserFullScreen)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,6 +216,7 @@ fun ReelsScreen(
                 }
             }
         }
+        }
 
         if (tabMode == ReelsTabMode.MY_INSTAGRAM) {
             PersonalInstagramBrowser(
@@ -222,6 +225,7 @@ fun ReelsScreen(
                 },
                 onOpenManualShare = onOpenShareDialog,
                 onOpenInstagramApp = { openPersonalInstagram(context) },
+                onFullScreenChanged = { isBrowserFullScreen = it },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {

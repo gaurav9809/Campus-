@@ -4,11 +4,6 @@ import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.ReceiveContentListener
-import androidx.compose.foundation.content.consume
-import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,8 +34,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,30 +92,15 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val gifImageLoader = rememberGifImageLoader()
 
-    val receiveContentListener = remember(context, isKeyUnlocked) {
-        ReceiveContentListener { transferableContent ->
-            if (!isKeyUnlocked) return@ReceiveContentListener transferableContent
-            if (!transferableContent.hasMediaType(MediaType.Image)) return@ReceiveContentListener transferableContent
-
-            var mediaUri: Uri? = null
-            var mediaMime: String? = null
-            val remaining = transferableContent.consume { item ->
-                val uri = item.uri
-                if (uri != null && mediaUri == null) {
-                    mediaUri = uri
-                    mediaMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-                    true
-                } else {
-                    false
-                }
-            }
-            val fallbackLink = transferableContent.platformTransferableContent?.linkUri?.toString()
-            val uriToRead = mediaUri
-            if (uriToRead != null) {
-                scope.launch {
-                    isSendingKeyboardMedia = true
-                    val res = readUriAsChatMediaPayload(context, uriToRead, mediaMime)
-                    isSendingKeyboardMedia = false
+    val handleKeyboardMedia: (Uri, String?, String?, () -> Unit) -> Unit = { uri, mime, fallbackLink, onDone ->
+        if (!isKeyUnlocked) {
+            onDone()
+            onShowMessage("Waiting for encryption key before sending GIF or sticker.")
+        } else {
+            scope.launch {
+                isSendingKeyboardMedia = true
+                try {
+                    val res = readUriAsChatMediaPayload(context, uri, mime)
                     res.onSuccess { encoded ->
                         onSendMessage(encoded)
                     }.onFailure { err ->
@@ -132,11 +110,11 @@ fun ChatScreen(
                             onShowMessage(err.message ?: "Couldn't send GIF or sticker from keyboard.")
                         }
                     }
+                } finally {
+                    isSendingKeyboardMedia = false
+                    onDone()
                 }
-            } else if (isValidHttpsGifUrl(fallbackLink)) {
-                onSendMessage(encodeGifUrlPayload(fallbackLink!!))
             }
-            remaining
         }
     }
 
@@ -265,22 +243,13 @@ fun ChatScreen(
                             contentDescription = "Send sticker or GIF",
                         )
                     }
-                    OutlinedTextField(
+                    RichContentChatInput(
                         value = draft,
-                        onValueChange = { draft = it.take(2000) },
-                        placeholder = { Text("Message, GIF or sticker…") },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .contentReceiver(receiveContentListener)
-                            .testTag("chat_message_input"),
+                        onValueChange = { draft = it },
+                        placeholder = "Message, GIF or sticker…",
+                        maxLength = 2000,
+                        onMediaReceived = handleKeyboardMedia,
+                        modifier = Modifier.weight(1f),
                     )
                     FilledIconButton(
                         onClick = {
