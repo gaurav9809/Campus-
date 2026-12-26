@@ -28,6 +28,7 @@ object LoopinNotificationManager {
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val TAB_SNAPS = "SNAPS"
     const val TAB_REELS = "REELS"
+    const val TAB_CHAT = "CHAT"
 
     private const val CHANNEL_PREFIX = "loopin_social_v"
 
@@ -60,10 +61,10 @@ object LoopinNotificationManager {
             if (nm.getNotificationChannel(id) == null) {
                 val channel = NotificationChannel(
                     id,
-                    "Snaps & Reels",
+                    "Snaps, Reels & Chat",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Alerts when friends send a new Snap or share a Reel"
+                    description = "Alerts showing sender name and photo"
                     enableVibration(true)
                     val soundUri = settings.resolveSoundUri()
                     if (soundUri != null) {
@@ -87,23 +88,18 @@ object LoopinNotificationManager {
         settings: NotificationSettings,
         senderName: String,
         senderAvatarBase64: String?,
-        caption: String?,
-        isVideo: Boolean,
         snapId: String,
     ) {
         if (!settings.snapsEnabled || !hasPostNotificationPermission(context)) return
         val channelId = ensureChannel(context, settings)
         val cleanName = senderName.ifBlank { "Friend" }
-        val title = if (isVideo) "$cleanName sent a Video Snap" else "$cleanName sent a Snap"
-        val body = caption?.trim()?.takeIf { it.isNotEmpty() } ?: "Tap to view (deletes in 24h)"
         val avatarBitmap = buildCircularAvatarBitmap(cleanName, senderAvatarBase64)
         dispatchNotification(
             context = context,
             channelId = channelId,
             settings = settings,
             notificationId = ("snap_$snapId").hashCode(),
-            title = title,
-            body = body,
+            title = cleanName,
             largeIcon = avatarBitmap,
             targetTab = TAB_SNAPS,
         )
@@ -114,24 +110,42 @@ object LoopinNotificationManager {
         settings: NotificationSettings,
         senderName: String,
         senderAvatarBase64: String?,
-        reelTitle: String?,
         reelId: String,
     ) {
         if (!settings.reelsEnabled || !hasPostNotificationPermission(context)) return
         val channelId = ensureChannel(context, settings)
         val cleanName = senderName.ifBlank { "Friend" }
-        val title = "$cleanName shared a Reel"
-        val body = reelTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Tap to watch in Circle Reels"
         val avatarBitmap = buildCircularAvatarBitmap(cleanName, senderAvatarBase64)
         dispatchNotification(
             context = context,
             channelId = channelId,
             settings = settings,
             notificationId = ("reel_$reelId").hashCode(),
-            title = title,
-            body = body,
+            title = cleanName,
             largeIcon = avatarBitmap,
             targetTab = TAB_REELS,
+        )
+    }
+
+    fun showChatNotification(
+        context: Context,
+        settings: NotificationSettings,
+        senderName: String,
+        senderAvatarBase64: String?,
+        messageId: String,
+    ) {
+        if (!hasPostNotificationPermission(context)) return
+        val channelId = ensureChannel(context, settings)
+        val cleanName = senderName.ifBlank { "Friend" }
+        val avatarBitmap = buildCircularAvatarBitmap(cleanName, senderAvatarBase64)
+        dispatchNotification(
+            context = context,
+            channelId = channelId,
+            settings = settings,
+            notificationId = ("chat_$messageId").hashCode(),
+            title = cleanName,
+            largeIcon = avatarBitmap,
+            targetTab = TAB_CHAT,
         )
     }
 
@@ -143,14 +157,14 @@ object LoopinNotificationManager {
     ) {
         if (!hasPostNotificationPermission(context)) return
         val channelId = ensureChannel(context, settings)
-        val avatarBitmap = buildCircularAvatarBitmap(userName.ifBlank { "Loopin" }, userAvatarBase64)
+        val cleanName = userName.ifBlank { "Friend" }
+        val avatarBitmap = buildCircularAvatarBitmap(cleanName, userAvatarBase64)
         dispatchNotification(
             context = context,
             channelId = channelId,
             settings = settings,
             notificationId = 99421,
-            title = "${userName.ifBlank { "Friend" }} · Sound preview",
-            body = "Sound: ${settings.soundLabel}",
+            title = cleanName,
             largeIcon = avatarBitmap,
             targetTab = TAB_SNAPS,
         )
@@ -162,9 +176,9 @@ object LoopinNotificationManager {
         settings: NotificationSettings,
         notificationId: Int,
         title: String,
-        body: String,
         largeIcon: Bitmap?,
         targetTab: String,
+        body: String? = null,
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -180,12 +194,16 @@ object LoopinNotificationManager {
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+
+        if (!body.isNullOrBlank()) {
+            builder
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
 
         if (largeIcon != null) {
             builder.setLargeIcon(largeIcon)

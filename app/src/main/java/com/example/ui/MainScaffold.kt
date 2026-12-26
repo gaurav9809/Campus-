@@ -208,11 +208,12 @@ fun MainAppHost(
         when (target) {
             LoopinNotificationManager.TAB_SNAPS -> currentTab = AppTab.SNAPS
             LoopinNotificationManager.TAB_REELS -> currentTab = AppTab.REELS
+            LoopinNotificationManager.TAB_CHAT -> currentTab = AppTab.CHAT
         }
         onConsumeOpenTabTarget()
     }
 
-    // Baseline-tracked real-time notifications for incoming Snaps & Reels from friends
+    // Baseline-tracked real-time notifications showing only sender name + avatar photo
     var snapBaselineCircleId by remember { mutableStateOf<String?>(null) }
     val seenSnapIds = remember { mutableSetOf<String>() }
     LaunchedEffect(activeCircle?.id, snapsLoadedForCircleId, activeSnaps) {
@@ -233,10 +234,8 @@ fun MainAppHost(
                 LoopinNotificationManager.showSnapNotification(
                     context = context,
                     settings = notificationSettings,
-                    senderName = sender?.displayName ?: snap.authorName,
+                    senderName = sender?.displayName?.takeIf { it.isNotBlank() } ?: snap.authorName,
                     senderAvatarBase64 = sender?.avatarBase64,
-                    caption = snap.caption,
-                    isVideo = snap.isVideo,
                     snapId = snap.id,
                 )
             }
@@ -262,10 +261,36 @@ fun MainAppHost(
                 LoopinNotificationManager.showReelNotification(
                     context = context,
                     settings = notificationSettings,
-                    senderName = sender?.displayName ?: reel.sharedByName,
+                    senderName = sender?.displayName?.takeIf { it.isNotBlank() } ?: reel.sharedByName,
                     senderAvatarBase64 = sender?.avatarBase64,
-                    reelTitle = reel.captionNote?.takeIf { it.isNotBlank() } ?: reel.title,
                     reelId = reel.id,
+                )
+            }
+    }
+
+    var chatBaselineCircleId by remember { mutableStateOf<String?>(null) }
+    val seenChatIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(activeCircle?.id, messagesState) {
+        val circleId = activeCircle?.id ?: return@LaunchedEffect
+        val list = (messagesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (chatBaselineCircleId != circleId) {
+            chatBaselineCircleId = circleId
+            seenChatIds.clear()
+            list.forEach { seenChatIds.add(it.id) }
+            return@LaunchedEffect
+        }
+        val newMsgs = list.filter { it.id !in seenChatIds }
+        list.forEach { seenChatIds.add(it.id) }
+        newMsgs
+            .filter { it.senderId != currentUserId }
+            .forEach { msg ->
+                val sender = membersById[msg.senderId]
+                LoopinNotificationManager.showChatNotification(
+                    context = context,
+                    settings = notificationSettings,
+                    senderName = sender?.displayName?.takeIf { it.isNotBlank() } ?: msg.senderName,
+                    senderAvatarBase64 = sender?.avatarBase64,
+                    messageId = msg.id,
                 )
             }
     }
@@ -616,6 +641,8 @@ fun MainAppHost(
                                 AppTab.CHAT -> ChatScreen(
                                     circle = circle,
                                     currentUserId = currentUserId,
+                                    currentUserDisplayName = effectiveDisplayName,
+                                    currentUserAvatarBase64 = effectiveAvatarBase64,
                                     membersById = membersById,
                                     isKeyUnlocked = activeGroupKey != null,
                                     messagesState = messagesState,

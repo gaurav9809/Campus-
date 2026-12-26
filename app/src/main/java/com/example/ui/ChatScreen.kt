@@ -91,6 +91,8 @@ import com.example.ui.components.formatClockTime
 fun ChatScreen(
     circle: Circle,
     currentUserId: String,
+    currentUserDisplayName: String = "",
+    currentUserAvatarBase64: String? = null,
     membersById: Map<String, CircleMember> = emptyMap(),
     isKeyUnlocked: Boolean,
     messagesState: UiState<List<DecryptedMessageItem>>,
@@ -281,10 +283,22 @@ fun ChatScreen(
                             items(messagesState.data, key = { it.id }) { msg ->
                                 val isMine = msg.senderId == currentUserId
                                 val member = membersById[msg.senderId]
+                                val resolvedName = if (isMine) {
+                                    currentUserDisplayName.ifBlank {
+                                        member?.displayName?.takeIf { it.isNotBlank() } ?: msg.senderName
+                                    }
+                                } else {
+                                    member?.displayName?.takeIf { it.isNotBlank() } ?: msg.senderName
+                                }
+                                val resolvedAvatar = if (isMine) {
+                                    currentUserAvatarBase64 ?: member?.avatarBase64
+                                } else {
+                                    member?.avatarBase64
+                                }
                                 MessageBubble(
                                     message = msg,
-                                    displaySenderName = member?.displayName ?: msg.senderName,
-                                    senderAvatarBase64 = member?.avatarBase64,
+                                    displaySenderName = resolvedName,
+                                    senderAvatarBase64 = resolvedAvatar,
                                     isMine = isMine,
                                     canDelete = isMine || isAdmin,
                                     gifImageLoader = gifImageLoader,
@@ -631,7 +645,7 @@ private fun MessageBubble(
         if (!isMine) {
             AvatarCircle(
                 name = displaySenderName,
-                size = 30.dp,
+                size = 32.dp,
                 avatarBase64 = senderAvatarBase64,
             )
             Spacer(Modifier.width(8.dp))
@@ -639,16 +653,20 @@ private fun MessageBubble(
 
         Column(
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 290.dp),
+            modifier = Modifier.widthIn(max = 270.dp),
         ) {
-            if (!isMine) {
-                Text(
-                    text = displaySenderName,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
-                )
-            }
+            Text(
+                text = displaySenderName,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(
+                    start = if (isMine) 0.dp else 4.dp,
+                    end = if (isMine) 4.dp else 0.dp,
+                    bottom = 2.dp,
+                ),
+            )
             if (message.decryptedSuccessfully && voicePayload != null) {
                 VoiceNoteBubble(
                     messageId = message.id,
@@ -924,6 +942,15 @@ private fun MessageBubble(
                     }
                 }
             }
+        }
+
+        if (isMine) {
+            Spacer(Modifier.width(8.dp))
+            AvatarCircle(
+                name = displaySenderName,
+                size = 32.dp,
+                avatarBase64 = senderAvatarBase64,
+            )
         }
     }
 }

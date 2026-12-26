@@ -305,7 +305,6 @@ fun ReelsScreen(
                 ReelWindowProtectionEffect()
 
                 val pagerState = rememberPagerState(pageCount = { reels.size })
-                val scope = rememberCoroutineScope()
                 val liveId = circle.activeBroadcastReelId
                 val liveIndex = remember(liveId, reels) {
                     if (liveId.isNullOrBlank()) -1 else reels.indexOfFirst { it.id == liveId }
@@ -318,84 +317,21 @@ fun ReelsScreen(
                     }
                 }
 
-                Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                    if (liveIndex >= 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    scope.launch { pagerState.animateScrollToPage(liveIndex) }
-                                }
-                                .testTag("watch_together_live_banner"),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Cast,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Live Watch-Together: ${circle.activeBroadcastTitle ?: "Admin's Reel"}",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (isAdmin) {
-                                    TextButton(onClick = onStopBroadcast) {
-                                        Text("Stop")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    VerticalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 0,
-                        key = { index -> reels[index].id },
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    ) { page ->
-                        val reel = reels[page]
-                        val isActivePage = pagerState.currentPage == page
-                        val isLive = liveId == reel.id
-                        val sharerMember = membersById[reel.sharedByUid]
-                        ReelFeedPage(
-                            reel = reel,
-                            sharerName = sharerMember?.displayName ?: reel.sharedByName,
-                            sharerAvatarBase64 = sharerMember?.avatarBase64,
-                            pageIndex = page,
-                            totalCount = reels.size,
-                            isActivePage = isActivePage,
-                            isAdmin = isAdmin,
-                            isLiveBroadcast = isLive,
-                            currentUserId = currentUserId,
-                            canDelete = reel.sharedByUid == currentUserId || isAdmin,
-                            onSharerClick = { sharerMember?.let(onOpenMemberProfile) },
-                            onLike = { onToggleLike(reel.id) },
-                            onComment = { onOpenComments(reel) },
-                            onShareNew = onOpenShareDialog,
-                            onOpenInstagram = { openPersonalInstagram(context) },
-                            onToggleBroadcast = {
-                                if (isLive) onStopBroadcast() else onBroadcastReel(reel)
-                            },
-                            onDelete = { onDeleteReel(reel.id) },
-                        )
-                    }
+                VerticalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 0,
+                    key = { index -> reels[index].id },
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                ) { page ->
+                    val reel = reels[page]
+                    val isActivePage = pagerState.currentPage == page
+                    ReelFeedPage(
+                        reel = reel,
+                        isActivePage = isActivePage,
+                        currentUserId = currentUserId,
+                        onLike = { onToggleLike(reel.id) },
+                        onComment = { onOpenComments(reel) },
+                    )
                 }
             }
         }
@@ -574,44 +510,37 @@ private fun ReelsEmptyState(
 @Composable
 private fun ReelFeedPage(
     reel: SharedReel,
-    sharerName: String,
-    sharerAvatarBase64: String?,
-    pageIndex: Int,
-    totalCount: Int,
     isActivePage: Boolean,
-    isAdmin: Boolean,
-    isLiveBroadcast: Boolean,
     currentUserId: String,
-    canDelete: Boolean,
-    onSharerClick: () -> Unit,
     onLike: () -> Unit,
     onComment: () -> Unit,
-    onShareNew: () -> Unit,
-    onOpenInstagram: () -> Unit,
-    onToggleBroadcast: () -> Unit,
-    onDelete: () -> Unit,
 ) {
     val likedByMe = currentUserId in reel.likedByUids
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .testTag("reel_card_${reel.id}"),
     ) {
-        // Full-bleed edge-to-edge Instagram Reel player
+        // Centered auto-aligned Instagram Reel player
         if (isActivePage) {
             ViewOnlyReelWebView(
                 reelUrl = reel.reelUrl,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .align(Alignment.Center),
             )
         } else {
             if (!reel.thumbnailUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = reel.thumbnailUrl,
                     contentDescription = reel.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .align(Alignment.Center),
                 )
             }
             Box(
@@ -629,93 +558,14 @@ private fun ReelFeedPage(
             }
         }
 
-        // Minimal page counter (only shown when more than 1 Reel exists)
-        if (totalCount > 1) {
-            Surface(
-                shape = RoundedCornerShape(50.dp),
-                color = Color.Black.copy(alpha = 0.42f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 12.dp, top = 8.dp),
-            ) {
-                Text(
-                    text = "${pageIndex + 1} / $totalCount",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-
-        // Clean bottom overlay with sharer's avatar photo, display name, and caption
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 14.dp, end = 76.dp, bottom = 18.dp)
-                .align(Alignment.BottomStart),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50.dp))
-                    .background(Color.Black.copy(alpha = 0.44f))
-                    .clickable(onClick = onSharerClick)
-                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-                    .testTag("reel_sharer_chip_${reel.id}"),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AvatarCircle(
-                        name = sharerName,
-                        size = 34.dp,
-                        avatarBase64 = sharerAvatarBase64,
-                    )
-                }
-                Column {
-                    Text(
-                        text = sharerName.ifBlank { "Friend" },
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (reel.authorHandle.isNotBlank()) "@${reel.authorHandle}" else "Shared a Reel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            val subText = reel.captionNote?.takeIf { it.isNotBlank() } ?: reel.title.takeIf { it.isNotBlank() }
-            if (!subText.isNullOrBlank()) {
-                Text(
-                    text = subText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // Clean minimal Instagram-style right action rail
+        // Minimal action rail: only Like and Comment
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(end = 10.dp, bottom = 16.dp),
+                .padding(end = 12.dp, bottom = 28.dp),
         ) {
             ReelRailButton(
                 icon = if (likedByMe) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -733,34 +583,6 @@ private fun ReelFeedPage(
                 onClick = onComment,
                 testTag = "comment_reel_${reel.id}",
             )
-            ReelRailButton(
-                icon = Icons.Filled.AddLink,
-                label = "Share",
-                contentDescription = "Share a new reel",
-                tint = Color.White,
-                onClick = onShareNew,
-                testTag = "rail_share_reel_button",
-            )
-            if (isAdmin) {
-                ReelRailButton(
-                    icon = Icons.Filled.Cast,
-                    label = if (isLiveBroadcast) "Live" else "Cast",
-                    contentDescription = if (isLiveBroadcast) "Stop showing live to all" else "Show live to everyone",
-                    tint = if (isLiveBroadcast) MaterialTheme.colorScheme.primary else Color.White,
-                    onClick = onToggleBroadcast,
-                    testTag = "rail_broadcast_reel_${reel.id}",
-                )
-            }
-            if (canDelete) {
-                ReelRailButton(
-                    icon = Icons.Filled.DeleteOutline,
-                    label = "Del",
-                    contentDescription = "Delete shared reel",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    onClick = onDelete,
-                    testTag = "delete_reel_${reel.id}",
-                )
-            }
         }
     }
 }
@@ -780,7 +602,7 @@ private fun ReelRailButton(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color.White.copy(alpha = 0.14f),
+            color = Color.Black.copy(alpha = 0.46f),
             modifier = Modifier.size(48.dp),
         ) {
             IconButton(
