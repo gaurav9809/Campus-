@@ -209,9 +209,9 @@ fun ReelWindowProtectionEffect() {
 
 /**
  * Reusable hardened view-only Instagram Reel WebView:
- * - Tries /embed/ first, and automatically switches in-place to the canonical mobile Reel page
- *   if /embed/ redirects, errors, or serves a static "Watch on Instagram" card without <video>.
- * - Strictly restricted to HTTPS Instagram/CDN hosts with downloads and long-press save blocked.
+ * - Opens directly on Instagram's mobile web Reel page (with Like, Comment, Share, and autoplay)
+ *   so Reels play automatically on the web while keeping navigation locked to Reels.
+ * - Falls back to /embed/ automatically if web redirects to login for an unauthenticated viewer.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -228,7 +228,10 @@ fun ViewOnlyReelWebView(
     }
     val canonicalUrl = remember(parsed) { parsed?.canonicalUrl }
     var useCanonicalFallback by remember(reelUrl) {
-        mutableStateOf(parsed?.kind == "share")
+        mutableStateOf(true)
+    }
+    var triedEmbedAfterLogin by remember(reelUrl) {
+        mutableStateOf(false)
     }
     val activeLoadUrl = if (useCanonicalFallback) canonicalUrl else embedUrl
 
@@ -240,11 +243,11 @@ fun ViewOnlyReelWebView(
     var reloadKey by remember(reelUrl) { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    // Probe after load: if /embed/ didn't hydrate a real <video>, auto-switch to canonical page;
-    // if canonical page still lacks <video>, surface helpful fallback / My Instagram sign-in prompt.
+    // Probe after load: ensure video plays; if canonical web hits a login gate for an
+    // unauthenticated user, try /embed/ automatically; otherwise show helpful actions.
     androidx.compose.runtime.LaunchedEffect(activeLoadUrl, reloadKey, isPageLoading, useCanonicalFallback) {
         if (isPageLoading || pageError != null) return@LaunchedEffect
-        val waitMs = if (useCanonicalFallback) 3800L else 1900L
+        val waitMs = if (useCanonicalFallback) 3200L else 2200L
         kotlinx.coroutines.delay(waitMs)
         val wv = webViewRef ?: return@LaunchedEffect
         wv.evaluateJavascript(
@@ -258,7 +261,10 @@ fun ViewOnlyReelWebView(
         ) { raw ->
             val state = raw?.trim()?.trim('"').orEmpty()
             if (state != "ok") {
-                if (!useCanonicalFallback && canonicalUrl != null) {
+                if (state == "login" && useCanonicalFallback && !triedEmbedAfterLogin && parsed?.kind != "share" && embedUrl != null) {
+                    triedEmbedAfterLogin = true
+                    useCanonicalFallback = false
+                } else if (!useCanonicalFallback && canonicalUrl != null && !triedEmbedAfterLogin) {
                     useCanonicalFallback = true
                 } else {
                     wv.evaluateJavascript(
@@ -356,11 +362,7 @@ fun ViewOnlyReelWebView(
                                             .getStringExtra("browser_fallback_url")
                                     }.getOrNull()
                                     if (!fallback.isNullOrBlank() && InstagramReelClient.isAllowedWebViewUrl(fallback)) {
-                                        if (!useCanonicalFallback) {
-                                            useCanonicalFallback = true
-                                        } else {
-                                            view?.loadUrl(fallback)
-                                        }
+                                        view?.loadUrl(fallback)
                                     }
                                     return true
                                 }
@@ -374,8 +376,9 @@ fun ViewOnlyReelWebView(
                                 if (!InstagramReelClient.isAllowedWebViewUrl(target)) return true
                                 if (lower.contains("dl=1")) return true
                                 if (lower.contains("/accounts/login") || lower.contains("/accounts/onetap")) {
-                                    if (!useCanonicalFallback && canonicalUrl != null) {
-                                        useCanonicalFallback = true
+                                    if (useCanonicalFallback && !triedEmbedAfterLogin && parsed?.kind != "share" && embedUrl != null) {
+                                        triedEmbedAfterLogin = true
+                                        useCanonicalFallback = false
                                     } else {
                                         isPageLoading = false
                                         needsInstagramSignIn = true
@@ -423,8 +426,9 @@ fun ViewOnlyReelWebView(
                                 error: WebResourceError?,
                             ) {
                                 if (request?.isForMainFrame == true) {
-                                    if (!useCanonicalFallback && canonicalUrl != null) {
-                                        useCanonicalFallback = true
+                                    if (useCanonicalFallback && !triedEmbedAfterLogin && parsed?.kind != "share" && embedUrl != null) {
+                                        triedEmbedAfterLogin = true
+                                        useCanonicalFallback = false
                                     } else {
                                         isPageLoading = false
                                         pageError = "Couldn't load this Reel. Check your connection and retry."
@@ -439,8 +443,9 @@ fun ViewOnlyReelWebView(
                             ) {
                                 val code = errorResponse?.statusCode ?: return
                                 if (request?.isForMainFrame == true && code >= 400) {
-                                    if (!useCanonicalFallback && canonicalUrl != null) {
-                                        useCanonicalFallback = true
+                                    if (useCanonicalFallback && !triedEmbedAfterLogin && parsed?.kind != "share" && embedUrl != null) {
+                                        triedEmbedAfterLogin = true
+                                        useCanonicalFallback = false
                                     } else {
                                         isPageLoading = false
                                         pageError = "This Reel is unavailable right now (HTTP $code)."

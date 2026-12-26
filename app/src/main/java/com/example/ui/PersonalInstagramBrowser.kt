@@ -171,7 +171,7 @@ fun PersonalInstagramBrowser(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewInstanceKey by remember { mutableIntStateOf(0) }
     var initialUrlForInstance by remember { mutableStateOf<String?>(null) }
-    var currentUrl by remember { mutableStateOf(INSTAGRAM_HOME_URL) }
+    var currentUrl by remember { mutableStateOf(INSTAGRAM_REELS_URL) }
     var isLoading by remember { mutableStateOf(true) }
     var hasCommittedVisible by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
@@ -231,11 +231,10 @@ fun PersonalInstagramBrowser(
 
     // Initialize starting URL once DataStore preference resolves (prevents flash of browser bar)
     LaunchedEffect(reelsOnlyPref) {
-        val resolved = reelsOnlyPref ?: return@LaunchedEffect
+        if (reelsOnlyPref == null) return@LaunchedEffect
         if (initialUrlForInstance == null) {
-            val startUrl = if (resolved) INSTAGRAM_REELS_URL else INSTAGRAM_HOME_URL
-            initialUrlForInstance = startUrl
-            currentUrl = startUrl
+            initialUrlForInstance = INSTAGRAM_REELS_URL
+            currentUrl = INSTAGRAM_REELS_URL
         }
     }
 
@@ -834,7 +833,7 @@ fun PersonalInstagramBrowser(
                                     pageError = null
                                     isLoading = true
                                     hasCommittedVisible = false
-                                    initialUrlForInstance = if (isReelsOnlyMode) INSTAGRAM_REELS_URL else INSTAGRAM_HOME_URL
+                                    initialUrlForInstance = INSTAGRAM_REELS_URL
                                     webViewInstanceKey++
                                 },
                                 modifier = Modifier
