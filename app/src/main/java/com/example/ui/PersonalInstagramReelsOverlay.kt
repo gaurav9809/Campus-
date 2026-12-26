@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,8 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayCircle
@@ -77,32 +79,65 @@ internal const val LOGIN_STATE_CHECK_JS =
 
 internal const val SAFE_DARK_MODE_JS =
     "try{" +
-        "document.documentElement.style.colorScheme='dark';" +
+        "var de=document.documentElement;" +
+        "if(de.style.colorScheme!=='dark'){de.style.colorScheme='dark';}" +
         "if(!document.querySelector('meta[name=\"color-scheme\"]')){" +
         "var m=document.createElement('meta');m.name='color-scheme';m.content='dark';" +
-        "(document.head||document.documentElement).appendChild(m);" +
+        "(document.head||de).appendChild(m);" +
+        "}" +
+        "var pid='loopin-perf-style';" +
+        "if(!document.getElementById(pid)){" +
+        "var ps=document.createElement('style');ps.id=pid;" +
+        "ps.textContent='html,body{background:#000!important;-webkit-overflow-scrolling:touch;touch-action:pan-y;}'+" +
+        "'video{transform:translateZ(0);backface-visibility:hidden;}'+" +
+        "'*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}';" +
+        "(document.head||de).appendChild(ps);" +
         "}" +
         "}catch(e){}"
 
 /**
  * Hides Instagram Web navigation chrome (top bar, bottom nav tablist, "Open app" promo banners)
  * so Loopin's own native Reels UI owns the screen while keeping the vertical video untouched.
+ * Guarded against repeated DOM reflows so swiping Reels stays smooth.
  */
 internal const val REELS_ONLY_CLEAN_JS =
     "try{" +
-        "document.documentElement.style.colorScheme='dark';" +
+        "var de=document.documentElement;" +
+        "if(de.style.colorScheme!=='dark'){de.style.colorScheme='dark';}" +
         "var id='loopin-reels-only-style';" +
-        "var s=document.getElementById(id);" +
-        "if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}" +
+        "if(!document.getElementById(id)){" +
+        "var s=document.createElement('style');s.id=id;" +
         "s.textContent='" +
         "header[role=\"banner\"],nav[role=\"navigation\"],div[role=\"tablist\"]," +
         "a[href*=\"play.google.com\"],a[href*=\"itunes.apple.com\"]{display:none!important;}" +
-        "html,body{background:#000!important;overscroll-behavior-y:contain;}" +
+        "html,body{background:#000!important;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;}" +
+        "video{transform:translateZ(0);backface-visibility:hidden;}" +
+        "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}" +
         "';" +
+        "(document.head||de).appendChild(s);" +
+        "}" +
+        "if(!document.querySelector('[data-loopin-hidden=\"1\"]')){" +
+        "var wh=window.innerHeight||700;" +
+        "var links=document.querySelectorAll('a[href=\"/\"],a[href=\"/explore/\"],a[href^=\"/direct/\"]');" +
+        "for(var i=0;i<links.length;i++){" +
+        "var p=links[i].parentElement;" +
+        "var depth=0;" +
+        "while(p&&p!==document.body&&depth<8){" +
+        "var cs=getComputedStyle(p);" +
+        "if(cs.position==='fixed'||cs.position==='sticky'){" +
+        "var r=p.getBoundingClientRect();" +
+        "if(r.height>0&&r.height<=96&&r.bottom>=wh-24){" +
+        "p.style.setProperty('display','none','important');p.setAttribute('data-loopin-hidden','1');i=links.length;break;}}" +
+        "p=p.parentElement;depth++;}" +
+        "}" +
+        "}" +
         "}catch(e){}"
 
 internal const val REMOVE_REELS_ONLY_CLEAN_JS =
-    "try{var s=document.getElementById('loopin-reels-only-style');if(s)s.remove();}catch(e){}"
+    "try{" +
+        "var s=document.getElementById('loopin-reels-only-style');if(s)s.remove();" +
+        "document.querySelectorAll('[data-loopin-hidden=\"1\"]').forEach(function(el){el.style.removeProperty('display');el.removeAttribute('data-loopin-hidden');});" +
+        "}catch(e){}"
 
 internal fun buildScrollReelJs(forward: Boolean): String {
     val dir = if (forward) 1 else -1
@@ -291,6 +326,9 @@ fun UseThisAccountPopup(
 @Composable
 fun ReelsOnlyTopOverlay(
     sessionExpired: Boolean,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onEnterFullScreen: () -> Unit,
     onSignInAgain: () -> Unit,
     onReload: () -> Unit,
     onOpenFullWeb: () -> Unit,
@@ -308,6 +346,7 @@ fun ReelsOnlyTopOverlay(
                     colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
                 )
             )
+            .windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -379,6 +418,27 @@ fun ReelsOnlyTopOverlay(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(if (isMuted) "Unmute Reels" else "Mute Reels") },
+                        leadingIcon = {
+                            Icon(
+                                if (isMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleMute()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Full screen") },
+                        leadingIcon = { Icon(Icons.Filled.Fullscreen, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onEnterFullScreen()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("Reload Reels") },
                         leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
@@ -457,41 +517,26 @@ fun ReelsOnlyTopOverlay(
 @Composable
 fun ReelsOnlyActionRail(
     hasDetectedReel: Boolean,
-    isMuted: Boolean,
-    onPrevReel: () -> Unit,
-    onNextReel: () -> Unit,
     onShareReel: () -> Unit,
-    onToggleMute: () -> Unit,
-    onEnterFullScreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(end = 10.dp, bottom = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Box(
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(end = 14.dp, bottom = 18.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        RailGlassButton(
-            icon = {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Previous reel", tint = Color.White)
-            },
-            onClick = onPrevReel,
-            tag = "ig_reels_prev_button",
-        )
-        RailGlassButton(
-            icon = {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next reel", tint = Color.White)
-            },
-            onClick = onNextReel,
-            tag = "ig_reels_next_button",
-        )
         Surface(
             shape = CircleShape,
-            color = if (hasDetectedReel) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.56f),
-            modifier = Modifier.border(
-                width = 1.dp,
-                color = if (hasDetectedReel) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f),
-                shape = CircleShape,
-            ),
+            color = if (hasDetectedReel) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.62f),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .size(56.dp)
+                .border(
+                    width = 1.5.dp,
+                    color = if (hasDetectedReel) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.25f),
+                    shape = CircleShape,
+                ),
         ) {
             IconButton(
                 onClick = onShareReel,
@@ -501,50 +546,9 @@ fun ReelsOnlyActionRail(
                     imageVector = Icons.Filled.Share,
                     contentDescription = "Share Reel to Circle",
                     tint = Color.White,
+                    modifier = Modifier.size(24.dp),
                 )
             }
-        }
-        RailGlassButton(
-            icon = {
-                Icon(
-                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = if (isMuted) "Unmute reel" else "Mute reel",
-                    tint = Color.White,
-                )
-            },
-            onClick = onToggleMute,
-            tag = "ig_reels_mute_button",
-        )
-        RailGlassButton(
-            icon = {
-                Icon(Icons.Filled.Fullscreen, contentDescription = "Full screen reels", tint = Color.White)
-            },
-            onClick = onEnterFullScreen,
-            tag = "ig_reels_fullscreen_button",
-        )
-    }
-}
-
-@Composable
-private fun RailGlassButton(
-    icon: @Composable () -> Unit,
-    onClick: () -> Unit,
-    tag: String,
-) {
-    Surface(
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.52f),
-        modifier = Modifier.border(
-            width = 1.dp,
-            color = Color.White.copy(alpha = 0.18f),
-            shape = CircleShape,
-        ),
-    ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.testTag(tag),
-        ) {
-            icon()
         }
     }
 }

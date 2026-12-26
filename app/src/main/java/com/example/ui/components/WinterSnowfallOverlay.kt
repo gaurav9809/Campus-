@@ -62,9 +62,8 @@ fun WinterSnowfallOverlay(
         }
     }
 
-    val elapsedSec = elapsedNanos / 1_000_000_000f
-
     Canvas(modifier = modifier.fillMaxSize()) {
+        val elapsedSec = elapsedNanos / 1_000_000_000f
         val w = size.width
         val h = size.height
         val density = density

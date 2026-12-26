@@ -260,6 +260,10 @@ fun StoriesTray(
 @Composable
 fun CreateSnapDialog(
     isBusy: Boolean,
+    savedImagePath: String? = null,
+    savedCaption: String = "",
+    onSavedImagePathChange: (String?) -> Unit = {},
+    onSavedCaptionChange: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSendSnap: (imageBase64: String, caption: String?) -> Unit,
 ) {
@@ -270,7 +274,33 @@ fun CreateSnapDialog(
     var encodedBase64 by remember { mutableStateOf<String?>(null) }
     var isEncoding by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var caption by remember { mutableStateOf("") }
+    var caption by remember { mutableStateOf(savedCaption) }
+
+    // Restore captured snap automatically if Activity was recreated while camera was open
+    LaunchedEffect(savedImagePath) {
+        if (!savedImagePath.isNullOrBlank() && encodedBase64 == null) {
+            val file = java.io.File(savedImagePath)
+            if (file.exists() && file.length() > 0L) {
+                val bytes = runCatching { file.readBytes() }.getOrNull()
+                if (bytes != null) {
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        previewBitmap = bmp
+                        previewUri = null
+                        encodedBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    }
+                }
+            }
+        }
+    }
+
+    fun persistSnapBase64(b64: String) {
+        val raw = runCatching { android.util.Base64.decode(b64, android.util.Base64.NO_WRAP) }.getOrNull() ?: return
+        val file = java.io.File(context.cacheDir, "loopin_pending_snap.jpg")
+        if (runCatching { file.writeBytes(raw) }.isSuccess) {
+            onSavedImagePathChange(file.absolutePath)
+        }
+    }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -290,6 +320,7 @@ fun CreateSnapDialog(
                 isEncoding = false
                 if (b64 != null) {
                     encodedBase64 = b64
+                    persistSnapBase64(b64)
                 } else {
                     previewUri = null
                     errorMsg = "Could not process this image. Try another photo."
@@ -315,6 +346,7 @@ fun CreateSnapDialog(
                 isEncoding = false
                 if (b64 != null) {
                     encodedBase64 = b64
+                    persistSnapBase64(b64)
                 } else {
                     previewBitmap = null
                     errorMsg = "Could not compress camera snap."
@@ -451,7 +483,11 @@ fun CreateSnapDialog(
 
                 OutlinedTextField(
                     value = caption,
-                    onValueChange = { caption = it.take(180) },
+                    onValueChange = {
+                        val trimmed = it.take(180)
+                        caption = trimmed
+                        onSavedCaptionChange(trimmed)
+                    },
                     label = { Text("Snap caption (optional)") },
                     placeholder = { Text("College canteen vibes") },
                     singleLine = true,

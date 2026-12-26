@@ -628,9 +628,10 @@ class CircleRepository(
         return try {
             val uid = requireUserId()
             val trimmed = plaintext.trim()
-            val maxLen = if (trimmed.startsWith("::LOOPIN_MEDIA::")) 880_000 else 2000
+            val isBinaryPayload = trimmed.startsWith("::LOOPIN_MEDIA::") || trimmed.startsWith("::LOOPIN_VOICE::")
+            val maxLen = if (isBinaryPayload) 880_000 else 2000
             require(trimmed.isNotEmpty() && trimmed.length <= maxLen) {
-                if (maxLen > 2000) "GIF or sticker is too large for encrypted chat. Pick a smaller one."
+                if (isBinaryPayload) "Media or voice note is too large for encrypted chat."
                 else "Message must be between 1 and 2000 characters."
             }
             val encrypted = cryptoManager.encryptMessage(trimmed, groupKey)

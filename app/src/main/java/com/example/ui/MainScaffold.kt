@@ -107,6 +107,7 @@ fun MainAppHost(
     onSelectTheme: (AppThemeOption) -> Unit,
     sharedText: String? = null,
     onConsumeSharedText: () -> Unit = {},
+    onReelsActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -167,10 +168,16 @@ fun MainAppHost(
     var showCreatePostDialog by remember { mutableStateOf(false) }
     var showShareReelDialog by remember { mutableStateOf(false) }
     var prefilledReelUrl by remember { mutableStateOf("") }
-    var showCreateSnapDialog by remember { mutableStateOf(false) }
+    var showCreateSnapDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingSnapImagePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSnapCaption by rememberSaveable { mutableStateOf("") }
     var showThemePickerSheet by remember { mutableStateOf(false) }
     var showAdminPanelSheet by remember { mutableStateOf(false) }
     var viewedMemberProfile by remember { mutableStateOf<CircleMember?>(null) }
+
+    LaunchedEffect(currentTab, activeReelForPlayer) {
+        onReelsActiveChanged(currentTab == AppTab.REELS || activeReelForPlayer != null)
+    }
 
     LaunchedEffect(sharedText, activeCircle?.id) {
         val incoming = sharedText ?: return@LaunchedEffect
@@ -248,8 +255,11 @@ fun MainAppHost(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useNavRail = maxWidth >= 600.dp
 
+                var isImmersiveReelsActive by remember { mutableStateOf(false) }
+                val hideNavChrome = currentTab == AppTab.REELS && isImmersiveReelsActive
+
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (useNavRail) {
+                    if (useNavRail && !hideNavChrome) {
                         NavigationRail(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -292,7 +302,11 @@ fun MainAppHost(
                                                     style = MaterialTheme.typography.headlineSmall.copy(
                                                         fontWeight = FontWeight.ExtraBold,
                                                         brush = Brush.linearGradient(
-                                                            colors = listOf(IgYellow, IgOrange, IgPink, IgPurple)
+                                                            colors = listOf(
+                                                                MaterialTheme.colorScheme.primary,
+                                                                MaterialTheme.colorScheme.tertiary,
+                                                                MaterialTheme.colorScheme.secondary,
+                                                            )
                                                         ),
                                                     ),
                                                     maxLines = 1,
@@ -401,7 +415,7 @@ fun MainAppHost(
                                 }
                                 AppTab.REELS -> {
                                     val hasReels = (reelsState as? UiState.Success)?.data?.isNotEmpty() == true
-                                    if (!hasReels) {
+                                    if (!hasReels && !hideNavChrome) {
                                         ExtendedFloatingActionButton(
                                             onClick = { showShareReelDialog = true },
                                             icon = { Icon(Icons.Filled.AddLink, contentDescription = null) },
@@ -416,7 +430,7 @@ fun MainAppHost(
                             }
                         },
                         bottomBar = {
-                            if (!useNavRail) {
+                            if (!useNavRail && !hideNavChrome) {
                                 LiquidGlassNavBar(
                                     currentTab = currentTab,
                                     pendingCount = pendingCount,
@@ -503,6 +517,7 @@ fun MainAppHost(
                                     onDeleteComment = { reelId, commentId -> vm.deleteReelComment(reelId, commentId) },
                                     onBroadcastReel = { vm.broadcastReelToAll(it) },
                                     onStopBroadcast = { vm.stopBroadcastReel() },
+                                    onImmersiveChanged = { isImmersiveReelsActive = it },
                                 )
                                 AppTab.CHAT -> ChatScreen(
                                     circle = circle,
@@ -565,10 +580,22 @@ fun MainAppHost(
     if (showCreateSnapDialog) {
         CreateSnapDialog(
             isBusy = isBusy,
-            onDismiss = { showCreateSnapDialog = false },
+            savedImagePath = pendingSnapImagePath,
+            savedCaption = pendingSnapCaption,
+            onSavedImagePathChange = { pendingSnapImagePath = it },
+            onSavedCaptionChange = { pendingSnapCaption = it },
+            onDismiss = {
+                showCreateSnapDialog = false
+                pendingSnapImagePath?.let { path -> runCatching { java.io.File(path).delete() } }
+                pendingSnapImagePath = null
+                pendingSnapCaption = ""
+            },
             onSendSnap = { base64, caption ->
                 vm.createSnap(base64, caption)
                 showCreateSnapDialog = false
+                pendingSnapImagePath?.let { path -> runCatching { java.io.File(path).delete() } }
+                pendingSnapImagePath = null
+                pendingSnapCaption = ""
             },
         )
     }

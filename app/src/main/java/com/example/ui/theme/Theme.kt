@@ -26,6 +26,15 @@ enum class AppThemeOption(
     val previewBg: Color,
     val storyRingColors: List<Color>,
 ) {
+    AURORA(
+        displayName = "Aurora Glow",
+        subtitle = "Soft pearl, violet & coral",
+        isDark = false,
+        previewPrimary = AuroraPrimary,
+        previewSecondary = AuroraSecondary,
+        previewBg = AuroraBg,
+        storyRingColors = listOf(AuroraPrimary, AuroraTertiary, AuroraSecondary, Color(0xFFFFB27E)),
+    ),
     MIDNIGHT(
         displayName = "Insta Dark",
         subtitle = "True OLED black & rose",
@@ -277,7 +286,38 @@ private val WinterColorScheme = darkColorScheme(
     onError = Color.White,
 )
 
+private val AuroraColorScheme = lightColorScheme(
+    primary = AuroraPrimary,
+    onPrimary = Color.White,
+    primaryContainer = AuroraPrimaryContainer,
+    onPrimaryContainer = Color(0xFF2B1B8C),
+    secondary = AuroraSecondary,
+    onSecondary = Color.White,
+    secondaryContainer = AuroraSecondaryContainer,
+    onSecondaryContainer = Color(0xFF6E143A),
+    tertiary = AuroraTertiary,
+    onTertiary = Color.White,
+    tertiaryContainer = AuroraTertiaryContainer,
+    onTertiaryContainer = Color(0xFF33207C),
+    background = AuroraBg,
+    onBackground = AuroraOnSurface,
+    surface = AuroraSurface,
+    onSurface = AuroraOnSurface,
+    surfaceVariant = AuroraSurfaceHigh,
+    onSurfaceVariant = AuroraOnSurfaceMuted,
+    surfaceContainerLowest = AuroraSurface,
+    surfaceContainerLow = AuroraSurfaceLow,
+    surfaceContainer = AuroraSurface,
+    surfaceContainerHigh = AuroraSurfaceHigh,
+    surfaceContainerHighest = AuroraSurfaceHighest,
+    outline = AuroraOutline,
+    outlineVariant = AuroraOutlineSubtle,
+    error = CampusErrorLight,
+    onError = Color.White,
+)
+
 private fun AppThemeOption.toColorScheme(): ColorScheme = when (this) {
+    AppThemeOption.AURORA -> AuroraColorScheme
     AppThemeOption.MIDNIGHT -> MidnightColorScheme
     AppThemeOption.LIGHT -> LightColorScheme
     AppThemeOption.WINTER -> WinterColorScheme

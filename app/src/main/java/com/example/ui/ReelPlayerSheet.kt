@@ -148,7 +148,8 @@ fun ViewOnlyReelWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        setLayerType(View.LAYER_TYPE_NONE, null)
+                        overScrollMode = View.OVER_SCROLL_NEVER
                         setBackgroundColor(android.graphics.Color.BLACK)
                         isLongClickable = false
                         isHapticFeedbackEnabled = false
@@ -172,11 +173,10 @@ fun ViewOnlyReelWebView(
                             displayZoomControls = false
                             loadWithOverviewMode = true
                             useWideViewPort = true
-                            userAgentString = buildMobileChromeUserAgent(userAgentString)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                @Suppress("DEPRECATION")
-                                forceDark = WebSettings.FORCE_DARK_ON
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                offscreenPreRaster = true
                             }
+                            userAgentString = buildMobileChromeUserAgent(userAgentString)
                         }
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {

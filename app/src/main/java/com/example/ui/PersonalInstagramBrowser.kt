@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -154,7 +158,8 @@ fun PersonalInstagramBrowser(
     onShareReelUrl: (String) -> Unit,
     onOpenManualShare: () -> Unit,
     onOpenInstagramApp: () -> Unit,
-    onFullScreenChanged: (Boolean) -> Unit = {},
+    onImmersiveModeChanged: (Boolean) -> Unit = {},
+    onExitToCircleReels: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -203,20 +208,25 @@ fun PersonalInstagramBrowser(
         }
     }
 
-    LaunchedEffect(isFullScreen) {
-        onFullScreenChanged(isFullScreen)
+    LaunchedEffect(isFullScreen, isReelsOnlyMode) {
+        onImmersiveModeChanged(isFullScreen || isReelsOnlyMode)
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            onFullScreenChanged(false)
+            onImmersiveModeChanged(false)
         }
     }
 
-    // Debounced read-only DOM login check after page load or SPA route transition
+    // Debounced read-only DOM login check after page load or auth route transitions
     LaunchedEffect(loginCheckTrigger, webViewRef, isReelsOnlyMode) {
         val wv = webViewRef ?: return@LaunchedEffect
-        delay(750)
+        val liveUrl = wv.url ?: currentUrl
+        // Skip DOM polling while smoothly swiping between Reels when already signed in
+        if (isReelsOnlyMode && isSignedInDetected && !isInstagramLoginOrAuthUrl(liveUrl)) {
+            return@LaunchedEffect
+        }
+        delay(800)
         wv.evaluateJavascript(LOGIN_STATE_CHECK_JS) { raw ->
             val cleaned = raw?.trim()?.trim('"').orEmpty()
             when (cleaned) {
@@ -231,16 +241,13 @@ fun PersonalInstagramBrowser(
                     }
                 }
                 else -> {
-                    val liveUrl = wv.url ?: currentUrl
-                    if (isInstagramLoginOrAuthUrl(liveUrl)) {
+                    val freshUrl = wv.url ?: currentUrl
+                    if (isInstagramLoginOrAuthUrl(freshUrl)) {
                         isSignedInDetected = false
                         if (isReelsOnlyMode) sessionExpired = true
                     }
                 }
             }
-        }
-        if (isReelsOnlyMode) {
-            wv.evaluateJavascript(REELS_ONLY_CLEAN_JS, null)
         }
     }
 
@@ -292,11 +299,11 @@ fun PersonalInstagramBrowser(
         webViewRef?.evaluateJavascript(REMOVE_REELS_ONLY_CLEAN_JS, null)
     }
 
-    BackHandler(enabled = isFullScreen || (!isReelsOnlyMode && canGoBack)) {
-        if (isFullScreen) {
-            isFullScreen = false
-        } else {
-            webViewRef?.goBack()
+    BackHandler(enabled = isFullScreen || isReelsOnlyMode || canGoBack) {
+        when {
+            isFullScreen -> isFullScreen = false
+            isReelsOnlyMode -> onExitToCircleReels()
+            else -> webViewRef?.goBack()
         }
     }
 
@@ -455,7 +462,12 @@ fun PersonalInstagramBrowser(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                 )
-                                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                                // Use LAYER_TYPE_NONE so Chromium renders directly via hardware compositor
+                                // without an extra offscreen FBO copy on every video frame.
+                                setLayerType(View.LAYER_TYPE_NONE, null)
+                                overScrollMode = View.OVER_SCROLL_NEVER
+                                isVerticalScrollBarEnabled = false
+                                isHorizontalScrollBarEnabled = false
                                 setBackgroundColor(android.graphics.Color.BLACK)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
@@ -480,16 +492,21 @@ fun PersonalInstagramBrowser(
                                     setSupportZoom(false)
                                     loadWithOverviewMode = true
                                     useWideViewPort = true
-                                    userAgentString = buildMobileChromeUserAgent(userAgentString)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                        @Suppress("DEPRECATION")
-                                        forceDark = WebSettings.FORCE_DARK_ON
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                        offscreenPreRaster = true
                                     }
+                                    userAgentString = buildMobileChromeUserAgent(userAgentString)
+                                    // Native dark mode is handled via color-scheme: dark (avoid FORCE_DARK_ON per-frame shader lag).
                                 }
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        loadProgress = newProgress
-                                        isLoading = newProgress < 100
+                                        if (newProgress == 100 || kotlin.math.abs(newProgress - loadProgress) >= 10) {
+                                            loadProgress = newProgress
+                                        }
+                                        val nextLoading = newProgress < 100 && (!hasCommittedVisible || newProgress < 85)
+                                        if (isLoading != nextLoading) {
+                                            isLoading = nextLoading
+                                        }
                                     }
 
                                     override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
@@ -681,6 +698,13 @@ fun PersonalInstagramBrowser(
             if (isReelsOnlyMode && !isFullScreen && pageError == null) {
                 ReelsOnlyTopOverlay(
                     sessionExpired = sessionExpired,
+                    isMuted = isMuted,
+                    onToggleMute = {
+                        val nextMuted = !isMuted
+                        isMuted = nextMuted
+                        webViewRef?.evaluateJavascript(buildToggleMuteJs(nextMuted), null)
+                    },
+                    onEnterFullScreen = { isFullScreen = true },
                     onSignInAgain = {
                         exitToFullWebMode()
                         navigateTo(INSTAGRAM_HOME_URL)
@@ -700,16 +724,7 @@ fun PersonalInstagramBrowser(
 
                 ReelsOnlyActionRail(
                     hasDetectedReel = detectedReel != null,
-                    isMuted = isMuted,
-                    onPrevReel = { webViewRef?.evaluateJavascript(buildScrollReelJs(forward = false), null) },
-                    onNextReel = { webViewRef?.evaluateJavascript(buildScrollReelJs(forward = true), null) },
                     onShareReel = latestShareAction,
-                    onToggleMute = {
-                        val nextMuted = !isMuted
-                        isMuted = nextMuted
-                        webViewRef?.evaluateJavascript(buildToggleMuteJs(nextMuted), null)
-                    },
-                    onEnterFullScreen = { isFullScreen = true },
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
 
@@ -722,6 +737,7 @@ fun PersonalInstagramBrowser(
                                 colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
                             )
                         )
+                        .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(start = 14.dp, end = 72.dp, bottom = 14.dp, top = 20.dp)
                         .align(Alignment.BottomStart),
                 ) {
@@ -845,6 +861,7 @@ fun PersonalInstagramBrowser(
                     color = Color.Black.copy(alpha = 0.58f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(12.dp),
                 ) {
                     IconButton(

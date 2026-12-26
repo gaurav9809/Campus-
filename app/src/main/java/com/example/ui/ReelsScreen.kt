@@ -138,13 +138,18 @@ fun ReelsScreen(
     onDeleteComment: (reelId: String, commentId: String) -> Unit,
     onBroadcastReel: (SharedReel) -> Unit = {},
     onStopBroadcast: () -> Unit = {},
+    onImmersiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAdmin = circle.adminUid == currentUserId || isAppCreator
     val hasToken = InstagramReelClient.hasOfficialAccessToken
     val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
     var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
-    var isBrowserFullScreen by remember { mutableStateOf(false) }
+    var isBrowserImmersive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tabMode, isBrowserImmersive) {
+        onImmersiveChanged(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserImmersive)
+    }
 
     if (!accessAllowed) {
         Box(
@@ -166,7 +171,7 @@ fun ReelsScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Sleek floating dark glass Circle Reels | My Instagram segmented pill switch
-        if (!(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserFullScreen)) {
+        if (!(tabMode == ReelsTabMode.MY_INSTAGRAM && isBrowserImmersive)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,7 +230,11 @@ fun ReelsScreen(
                 },
                 onOpenManualShare = onOpenShareDialog,
                 onOpenInstagramApp = { openPersonalInstagram(context) },
-                onFullScreenChanged = { isBrowserFullScreen = it },
+                onImmersiveModeChanged = { isBrowserImmersive = it },
+                onExitToCircleReels = {
+                    isBrowserImmersive = false
+                    tabMode = ReelsTabMode.CIRCLE_REELS
+                },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {

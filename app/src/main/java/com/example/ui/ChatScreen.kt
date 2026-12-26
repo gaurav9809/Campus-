@@ -1,8 +1,19 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,27 +38,31 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -88,9 +105,97 @@ fun ChatScreen(
     var draft by remember { mutableStateOf("") }
     var showStickerGifSheet by remember { mutableStateOf(false) }
     var isSendingKeyboardMedia by remember { mutableStateOf(false) }
+    var isSendingVoice by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    var recordedWaveSamples by remember { mutableStateOf<List<Float>>(emptyList()) }
+    var activeVoiceMessageId by remember { mutableStateOf<String?>(null) }
     var messageToDelete by remember { mutableStateOf<DecryptedMessageItem?>(null) }
     val listState = rememberLazyListState()
     val gifImageLoader = rememberGifImageLoader()
+    val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
+
+    DisposableEffect(Unit) {
+        onDispose { voiceRecorder.cancel() }
+    }
+
+    fun startVoiceRecording() {
+        if (!isKeyUnlocked) {
+            onShowMessage("Waiting for encryption key before recording a voice note.")
+            return
+        }
+        activeVoiceMessageId = null
+        recordedWaveSamples = emptyList()
+        recordingElapsedMs = 0L
+        voiceRecorder.start()
+            .onSuccess { isRecording = true }
+            .onFailure { err ->
+                isRecording = false
+                onShowMessage(err.message ?: "Couldn't start microphone recording.")
+            }
+    }
+
+    fun stopAndSendVoiceRecording() {
+        if (!isRecording) return
+        val capturedSamples = recordedWaveSamples
+        isRecording = false
+        scope.launch {
+            isSendingVoice = true
+            try {
+                voiceRecorder.stopAndEncode(capturedSamples)
+                    .onSuccess { encoded -> onSendMessage(encoded) }
+                    .onFailure { err ->
+                        onShowMessage(err.message ?: "Couldn't send voice note.")
+                    }
+            } finally {
+                isSendingVoice = false
+                recordingElapsedMs = 0L
+                recordedWaveSamples = emptyList()
+            }
+        }
+    }
+
+    fun cancelVoiceRecording() {
+        isRecording = false
+        voiceRecorder.cancel()
+        recordingElapsedMs = 0L
+        recordedWaveSamples = emptyList()
+    }
+
+    LaunchedEffect(isRecording) {
+        while (isRecording) {
+            recordingElapsedMs = voiceRecorder.elapsedMs()
+            val sample = voiceRecorder.pollNormalizedAmplitude()
+            recordedWaveSamples = (recordedWaveSamples + sample).takeLast(900)
+            if (recordingElapsedMs >= MAX_VOICE_NOTE_MS) {
+                stopAndSendVoiceRecording()
+                break
+            }
+            delay(100)
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            onShowMessage("Allow microphone access to record voice notes.")
+        }
+    }
+
+    fun onMicButtonClick() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val handleKeyboardMedia: (Uri, String?, String?, () -> Unit) -> Unit = { uri, mime, fallbackLink, onDone ->
         if (!isKeyUnlocked) {
@@ -183,6 +288,11 @@ fun ChatScreen(
                                     isMine = isMine,
                                     canDelete = isMine || isAdmin,
                                     gifImageLoader = gifImageLoader,
+                                    activeVoiceMessageId = activeVoiceMessageId,
+                                    onRequestPlayVoice = { activeVoiceMessageId = it },
+                                    onVoicePlaybackStopped = { stoppedId ->
+                                        if (activeVoiceMessageId == stoppedId) activeVoiceMessageId = null
+                                    },
                                     onLongPressDelete = { messageToDelete = msg },
                                     onOpenReelUrl = onOpenReelUrl,
                                 )
@@ -193,86 +303,128 @@ fun ChatScreen(
             }
         }
 
-        // Composer bar
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 4.dp,
-            modifier = Modifier.fillMaxWidth(),
+        // Modern floating rounded pill composer bar (inspired by Image 2)
+        val auroraBrush = Brush.linearGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.tertiary,
+                MaterialTheme.colorScheme.secondary,
+            )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (isSendingKeyboardMedia) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = "Encrypting & sending GIF/sticker…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+            if (isSendingKeyboardMedia || isSendingVoice) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.Bottom,
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilledIconButton(
-                        onClick = { showStickerGifSheet = true },
-                        enabled = isKeyUnlocked,
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("chat_sticker_gif_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.EmojiEmotions,
-                            contentDescription = "Send sticker or GIF",
-                        )
-                    }
-                    RichContentChatInput(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = "Message, GIF or sticker…",
-                        maxLength = 2000,
-                        onMediaReceived = handleKeyboardMedia,
-                        modifier = Modifier.weight(1f),
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
                     )
-                    FilledIconButton(
-                        onClick = {
-                            val toSend = draft.trim()
-                            if (toSend.isNotEmpty()) {
-                                onSendMessage(toSend)
-                                draft = ""
-                            }
-                        },
-                        enabled = draft.isNotBlank() && isKeyUnlocked,
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
+                    Text(
+                        text = if (isSendingVoice) "Encrypting & sending voice note…" else "Encrypting & sending GIF/sticker…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = if (isRecording) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(30.dp),
+                    ),
+            ) {
+                if (isRecording) {
+                    VoiceRecordingBar(
+                        elapsedMs = recordingElapsedMs,
+                        samples = recordedWaveSamples,
+                        sendBrush = auroraBrush,
+                        onCancel = { cancelVoiceRecording() },
+                        onSend = { stopAndSendVoiceRecording() },
+                    )
+                } else {
+                    Row(
                         modifier = Modifier
-                            .size(50.dp)
-                            .testTag("chat_send_button"),
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send encrypted message",
+                        IconButton(
+                            onClick = { showStickerGifSheet = true },
+                            enabled = isKeyUnlocked,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("chat_sticker_gif_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EmojiEmotions,
+                                contentDescription = "Send sticker or GIF",
+                                tint = if (isKeyUnlocked) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            )
+                        }
+                        RichContentChatInput(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = "Message, GIF or sticker…",
+                            maxLength = 2000,
+                            onMediaReceived = handleKeyboardMedia,
+                            modifier = Modifier.weight(1f),
                         )
+                        val hasText = draft.isNotBlank()
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = isKeyUnlocked) {
+                                    if (hasText) {
+                                        val toSend = draft.trim()
+                                        if (toSend.isNotEmpty()) {
+                                            onSendMessage(toSend)
+                                            draft = ""
+                                        }
+                                    } else {
+                                        onMicButtonClick()
+                                    }
+                                }
+                                .testTag(if (hasText) "chat_send_button" else "chat_mic_button"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isKeyUnlocked) Modifier.background(auroraBrush)
+                                        else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = if (hasText) Icons.AutoMirrored.Filled.Send else Icons.Filled.Mic,
+                                    contentDescription = if (hasText) "Send encrypted message" else "Record voice note",
+                                    tint = if (isKeyUnlocked) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -316,6 +468,107 @@ fun ChatScreen(
     }
 }
 
+@Composable
+private fun VoiceRecordingBar(
+    elapsedMs: Long,
+    samples: List<Float>,
+    sendBrush: Brush,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "rec_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 550),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "rec_dot_alpha",
+    )
+    val displayBars = remember(samples) {
+        val tail = samples.takeLast(22)
+        if (tail.size >= 22) tail else List(22 - tail.size) { 0.16f } + tail
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IconButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("chat_voice_cancel_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Delete,
+                contentDescription = "Discard voice note",
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .alpha(pulseAlpha)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.error),
+        )
+        Text(
+            text = formatVoiceDuration(elapsedMs),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(30.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        ) {
+            displayBars.forEach { amp ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height((6f + amp.coerceIn(0.14f, 1f) * 22f).dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+                )
+            }
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onSend)
+                .testTag("chat_voice_send_button"),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(sendBrush),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send voice note",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
@@ -325,19 +578,27 @@ private fun MessageBubble(
     isMine: Boolean,
     canDelete: Boolean,
     gifImageLoader: ImageLoader,
+    activeVoiceMessageId: String?,
+    onRequestPlayVoice: (String) -> Unit,
+    onVoicePlaybackStopped: (String) -> Unit,
     onLongPressDelete: () -> Unit,
     onOpenReelUrl: (String) -> Unit,
 ) {
     val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isMine) 20.dp else 6.dp,
-        bottomEnd = if (isMine) 6.dp else 20.dp,
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomStart = if (isMine) 22.dp else 6.dp,
+        bottomEnd = if (isMine) 6.dp else 22.dp,
     )
     val bubbleColor = if (isMine) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val bubbleBorderColor = if (isMine) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
     val textColor = if (isMine) {
         MaterialTheme.colorScheme.onPrimaryContainer
@@ -345,6 +606,9 @@ private fun MessageBubble(
         MaterialTheme.colorScheme.onSurface
     }
 
+    val voicePayload = remember(message.plaintext) {
+        parseVoiceNotePayload(message.plaintext)
+    }
     val stickerPayload = remember(message.plaintext) {
         parseStickerPayload(message.plaintext)
     }
@@ -385,7 +649,24 @@ private fun MessageBubble(
                     modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
                 )
             }
-            if (message.decryptedSuccessfully && stickerPayload != null) {
+            if (message.decryptedSuccessfully && voicePayload != null) {
+                VoiceNoteBubble(
+                    messageId = message.id,
+                    voiceNote = voicePayload,
+                    createdAt = message.createdAt,
+                    isMine = isMine,
+                    isActivePlayer = activeVoiceMessageId == message.id,
+                    onRequestPlay = onRequestPlayVoice,
+                    onPlaybackStopped = onVoicePlaybackStopped,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(bubbleShape)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { if (canDelete) onLongPressDelete() },
+                        ),
+                )
+            } else if (message.decryptedSuccessfully && stickerPayload != null) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
@@ -561,6 +842,7 @@ private fun MessageBubble(
                     shape = bubbleShape,
                     color = bubbleColor,
                     modifier = Modifier
+                        .border(width = 1.dp, color = bubbleBorderColor, shape = bubbleShape)
                         .clip(bubbleShape)
                         .combinedClickable(
                             onClick = {

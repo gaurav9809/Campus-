@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
             val selectedTheme by ThemePreferences.observeTheme(this)
                 .collectAsStateWithLifecycle(initialValue = AppThemeOption.MIDNIGHT)
             val sharedText by pendingSharedText.collectAsStateWithLifecycle()
+            var pauseAmbientEffects by remember { mutableStateOf(false) }
             CampusCircleTheme(themeOption = selectedTheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AppContent(
@@ -80,8 +81,9 @@ class MainActivity : ComponentActivity() {
                         },
                         sharedText = sharedText,
                         onConsumeSharedText = { pendingSharedText.value = null },
+                        onReelsActiveChanged = { pauseAmbientEffects = it },
                     )
-                    if (selectedTheme == AppThemeOption.WINTER) {
+                    if (selectedTheme == AppThemeOption.WINTER && !pauseAmbientEffects) {
                         WinterSnowfallOverlay(modifier = Modifier.fillMaxSize())
                     }
                 }
@@ -131,6 +133,7 @@ private fun AppContent(
     onSelectTheme: (AppThemeOption) -> Unit,
     sharedText: String?,
     onConsumeSharedText: () -> Unit,
+    onReelsActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var initError by remember { mutableStateOf(initialError) }
@@ -194,6 +197,7 @@ private fun AppContent(
                 onSelectTheme = onSelectTheme,
                 sharedText = sharedText,
                 onConsumeSharedText = onConsumeSharedText,
+                onReelsActiveChanged = onReelsActiveChanged,
             )
         }
     }

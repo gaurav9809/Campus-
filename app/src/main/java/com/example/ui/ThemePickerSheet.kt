@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -112,6 +113,13 @@ fun ThemePickerSheet(
                             if (option == AppThemeOption.WINTER) {
                                 Icon(
                                     imageVector = Icons.Filled.AcUnit,
+                                    contentDescription = null,
+                                    tint = option.previewBg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else if (option == AppThemeOption.AURORA) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
                                     contentDescription = null,
                                     tint = option.previewBg,
                                     modifier = Modifier.size(20.dp),

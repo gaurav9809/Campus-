@@ -100,4 +100,27 @@ class ExampleUnitTest {
     assertFalse(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/explore/"))
     assertFalse(com.example.ui.isReelsOnlyAllowedPath("https://www.instagram.com/direct/inbox/"))
   }
+
+  @Test
+  fun voiceNoteHelpers_roundTripAndValidate() {
+    assertEquals("0:00", com.example.ui.formatVoiceDuration(0L))
+    assertEquals("0:30", com.example.ui.formatVoiceDuration(30_000L))
+    assertEquals("1:05", com.example.ui.formatVoiceDuration(65_400L))
+
+    val digits = com.example.ui.downsampleWaveformDigits(listOf(0.1f, 0.5f, 1.0f, 0.25f), targetCount = 4)
+    assertEquals(4, digits.length)
+    assertTrue(digits.all { it in '1'..'9' })
+
+    val encoded = com.example.ui.encodeVoiceNotePayload(12_500L, digits, "AAAAGGZ0eXBNNEEg")
+    assertNotNull(encoded)
+    val parsed = com.example.ui.parseVoiceNotePayload(encoded)
+    assertNotNull(parsed)
+    assertEquals(12_500L, parsed?.durationMs)
+    assertEquals(4, parsed?.waveform?.size)
+    assertEquals("AAAAGGZ0eXBNNEEg", parsed?.audioBase64)
+
+    assertNull(com.example.ui.encodeVoiceNotePayload(5_000L, digits, ""))
+    assertNull(com.example.ui.parseVoiceNotePayload("plain text message"))
+    assertNull(com.example.ui.parseVoiceNotePayload("::LOOPIN_VOICE::bad::123::abc"))
+  }
 }
