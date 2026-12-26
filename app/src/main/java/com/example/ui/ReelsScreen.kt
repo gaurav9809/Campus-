@@ -154,6 +154,7 @@ fun ReelsScreen(
     var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
     var isBrowserImmersive by remember { mutableStateOf(false) }
     var reelToDelete by remember { mutableStateOf<SharedReel?>(null) }
+    var pendingScrollToNewReel by remember { mutableStateOf(false) }
     val hasCircleReels = (reelsState as? UiState.Success)?.data?.isNotEmpty() == true
     val isCircleReelsFullScreen = tabMode == ReelsTabMode.CIRCLE_REELS && hasCircleReels
 
@@ -311,6 +312,15 @@ fun ReelsScreen(
                     if (liveId.isNullOrBlank()) -1 else reels.indexOfFirst { it.id == liveId }
                 }
 
+                // Auto-jump to newly shared Reel when user just shared one
+                val topReelId = reels.firstOrNull()?.id
+                LaunchedEffect(topReelId, pendingScrollToNewReel) {
+                    if (pendingScrollToNewReel && reels.isNotEmpty()) {
+                        pagerState.scrollToPage(0)
+                        pendingScrollToNewReel = false
+                    }
+                }
+
                 // Auto-jump to Watch-Together Reel when admin pushes it live
                 LaunchedEffect(liveId, liveIndex) {
                     if (liveIndex >= 0 && pagerState.currentPage != liveIndex) {
@@ -335,6 +345,7 @@ fun ReelsScreen(
                         onLike = { onToggleLike(reel.id) },
                         onComment = { onOpenComments(reel) },
                         onDelete = { reelToDelete = reel },
+                        onOpenMyInstagram = { tabMode = ReelsTabMode.MY_INSTAGRAM },
                     )
                 }
             }
@@ -352,6 +363,7 @@ fun ReelsScreen(
             onOpenInstagram = { tabMode = ReelsTabMode.MY_INSTAGRAM; onDismissShareDialog() },
             onDismiss = onDismissShareDialog,
             onSubmit = { url, note, sendToChat, broadcastLive ->
+                pendingScrollToNewReel = true
                 onShareReel(url, note, sendToChat, broadcastLive)
                 tabMode = ReelsTabMode.CIRCLE_REELS
                 onDismissShareDialog()
@@ -550,6 +562,7 @@ private fun ReelFeedPage(
     onLike: () -> Unit,
     onComment: () -> Unit,
     onDelete: () -> Unit,
+    onOpenMyInstagram: () -> Unit,
 ) {
     val likedByMe = currentUserId in reel.likedByUids
 
@@ -567,6 +580,7 @@ private fun ReelFeedPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .align(Alignment.Center),
+                onOpenMyInstagram = onOpenMyInstagram,
             )
         } else {
             if (!reel.thumbnailUrl.isNullOrBlank()) {

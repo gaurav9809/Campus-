@@ -48,9 +48,17 @@ data class ReelMetadata(
 
 object InstagramReelClient {
 
-    private val allowedHosts = setOf("instagram.com", "www.instagram.com", "m.instagram.com")
-    private val shortcodeRegex = Regex("^[a-zA-Z0-9_\\-]{3,64}$")
-    private val pathRegex = Regex("^/(reel|reels|p)/([a-zA-Z0-9_\\-]{3,64})/?")
+    private val allowedHosts = setOf(
+        "instagram.com",
+        "www.instagram.com",
+        "m.instagram.com",
+        "instagr.am",
+        "www.instagr.am",
+    )
+    private val shortcodeRegex = Regex("^[a-zA-Z0-9_\\-]{3,128}$")
+    private val directPathRegex = Regex("^/(reel|reels|p|tv)/([a-zA-Z0-9_\\-]{3,64})(?:/|$)")
+    private val profilePathRegex = Regex("^/[a-zA-Z0-9_.]{1,64}/(reel|reels|p|tv)/([a-zA-Z0-9_\\-]{3,64})(?:/|$)")
+    private val sharePathRegex = Regex("^/share/(?:(reel|reels|p)/)?([a-zA-Z0-9_\\-]{3,128})(?:/|$)")
 
     private const val PLACEHOLDER_TOKEN = "MY_INSTAGRAM_ACCESS_TOKEN"
 
@@ -70,6 +78,15 @@ object InstagramReelClient {
             .build()
     }
 
+    private val redirectOkHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     private val service: MetaInstagramOEmbedService by lazy {
         Retrofit.Builder()
             .baseUrl("https://graph.facebook.com/")
@@ -80,14 +97,19 @@ object InstagramReelClient {
     }
 
     /**
-     * Strictly validates that the input is a public HTTPS Instagram Reel/Post URL
-     * and extracts its safe canonical link and shortcode.
+     * Strictly validates that the input is a public Instagram Reel/Post/Share URL
+     * and extracts its safe canonical HTTPS link and shortcode.
      */
     fun parseAndValidateReelUrl(rawInput: String): ParsedReelLink? {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty() || trimmed.length > 500) return null
+        val trimmed = rawInput.trim().trimEnd('.', ',', ')', ']', '"', '\'')
+        if (trimmed.isEmpty() || trimmed.length > 700) return null
+        val normalizedInput = if (trimmed.startsWith("http://", ignoreCase = true)) {
+            "https://" + trimmed.substring(7)
+        } else {
+            trimmed
+        }
         val uri = try {
-            URI(trimmed)
+            URI(normalizedInput)
         } catch (_: Exception) {
             return null
         }
@@ -95,25 +117,66 @@ object InstagramReelClient {
         val host = uri.host?.lowercase() ?: return null
         if (scheme != "https" || host !in allowedHosts) return null
         val path = uri.path ?: return null
-        val match = pathRegex.find(path) ?: return null
-        val kind = if (match.groupValues[1] == "p") "p" else "reel"
-        val shortcode = match.groupValues[2]
-        if (!shortcodeRegex.matches(shortcode)) return null
-        return ParsedReelLink(
-            canonicalUrl = "https://www.instagram.com/$kind/$shortcode/",
-            shortcode = shortcode,
-            kind = kind,
-        )
+
+        directPathRegex.find(path)?.let { match ->
+            val rawKind = match.groupValues[1].lowercase()
+            val kind = when (rawKind) {
+                "p" -> "p"
+                "tv" -> "tv"
+                else -> "reel"
+            }
+            val shortcode = match.groupValues[2]
+            if (!shortcodeRegex.matches(shortcode)) return null
+            return ParsedReelLink(
+                canonicalUrl = "https://www.instagram.com/$kind/$shortcode/",
+                shortcode = shortcode,
+                kind = kind,
+            )
+        }
+
+        sharePathRegex.find(path)?.let { match ->
+            val subKind = match.groupValues[1].lowercase()
+            val token = match.groupValues[2]
+            if (!shortcodeRegex.matches(token)) return null
+            val prefix = if (subKind.isNotBlank()) "share/$subKind" else "share"
+            return ParsedReelLink(
+                canonicalUrl = "https://www.instagram.com/$prefix/$token/",
+                shortcode = token.take(64),
+                kind = "share",
+            )
+        }
+
+        profilePathRegex.find(path)?.let { match ->
+            val firstSegment = path.trimStart('/').substringBefore('/').lowercase()
+            if (firstSegment in setOf("share", "accounts", "explore", "direct", "stories", "reel", "reels", "p", "tv")) {
+                return null
+            }
+            val rawKind = match.groupValues[1].lowercase()
+            val kind = when (rawKind) {
+                "p" -> "p"
+                "tv" -> "tv"
+                else -> "reel"
+            }
+            val shortcode = match.groupValues[2]
+            if (!shortcodeRegex.matches(shortcode)) return null
+            return ParsedReelLink(
+                canonicalUrl = "https://www.instagram.com/$kind/$shortcode/",
+                shortcode = shortcode,
+                kind = kind,
+            )
+        }
+
+        return null
     }
 
     private val sharedTextUrlRegex = Regex(
-        """https://(?:www\.|m\.)?instagram\.com/(?:reel|reels|p)/[a-zA-Z0-9_\-]{3,64}(?:/)?[^\s]*""",
+        """https?://(?:www\.|m\.)?(?:instagram\.com|instagr\.am)/(?:(?:[a-zA-Z0-9_.]{1,64}/)?(?:reel|reels|p|tv)|share(?:/(?:reel|reels|p))?)/[a-zA-Z0-9_\-]{3,128}(?:/)?[^\s]*""",
         RegexOption.IGNORE_CASE,
     )
 
     /**
-     * Extracts the first valid Instagram Reel/Post link from text shared via Android's
-     * Share Sheet (e.g., "Check out this reel https://www.instagram.com/reel/ABC/?igsh=...").
+     * Extracts the first valid Instagram Reel/Post/Share link from text shared via Android's
+     * Share Sheet (e.g., "https://www.instagram.com/reel/ABC/?igsh=..." or "/share/reel/...").
      */
     fun extractReelUrlFromSharedText(sharedText: String?): ParsedReelLink? {
         if (sharedText.isNullOrBlank()) return null
@@ -122,7 +185,8 @@ object InstagramReelClient {
     }
 
     fun buildSafeEmbedUrl(parsed: ParsedReelLink): String =
-        "https://www.instagram.com/${parsed.kind}/${parsed.shortcode}/embed/"
+        if (parsed.kind == "share") parsed.canonicalUrl
+        else "https://www.instagram.com/${parsed.kind}/${parsed.shortcode}/embed/"
 
     fun isAllowedWebViewUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
@@ -132,8 +196,10 @@ object InstagramReelClient {
             val host = uri.host?.lowercase() ?: return false
             scheme == "https" && (
                 host == "instagram.com" ||
+                    host == "instagr.am" ||
                     host.endsWith(".instagram.com") ||
                     host.endsWith(".cdninstagram.com") ||
+                    host.endsWith(".instagramstatic.com") ||
                     host.endsWith(".fbcdn.net")
                 )
         } catch (_: Exception) {
@@ -141,16 +207,56 @@ object InstagramReelClient {
         }
     }
 
+    private fun resolveShareRedirectSync(parsed: ParsedReelLink): ParsedReelLink {
+        if (parsed.kind != "share") return parsed
+        var currentUrl = parsed.canonicalUrl
+        repeat(5) {
+            val request = okhttp3.Request.Builder()
+                .url(currentUrl)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                )
+                .get()
+                .build()
+            try {
+                redirectOkHttp.newCall(request).execute().use { resp ->
+                    val loc = resp.header("Location")?.trim()
+                    if (loc.isNullOrBlank()) return parsed
+                    val nextUrl = try {
+                        URI(currentUrl).resolve(loc).toString()
+                    } catch (_: Exception) {
+                        loc
+                    }
+                    if (!isAllowedWebViewUrl(nextUrl)) return parsed
+                    val nextParsed = parseAndValidateReelUrl(nextUrl)
+                    if (nextParsed != null && nextParsed.kind != "share") {
+                        return nextParsed
+                    }
+                    currentUrl = nextUrl
+                }
+            } catch (_: Exception) {
+                return parsed
+            }
+        }
+        return parsed
+    }
+
     /**
-     * Fetches official oEmbed metadata via Meta Graph API when INSTAGRAM_ACCESS_TOKEN
-     * is configured in AI Studio Secrets; otherwise returns a validated embed-ready descriptor
-     * so friends can still play public Reel links inside the app without an Instagram account.
+     * Resolves Instagram /share/ links to canonical reel links and fetches official oEmbed metadata
+     * when INSTAGRAM_ACCESS_TOKEN is configured; otherwise returns a validated descriptor.
      */
     suspend fun fetchMetadata(rawUrl: String): Result<ReelMetadata> = withContext(Dispatchers.IO) {
-        val parsed = parseAndValidateReelUrl(rawUrl)
+        val initialParsed = parseAndValidateReelUrl(rawUrl)
             ?: return@withContext Result.failure(
                 IllegalArgumentException("Enter a valid https://www.instagram.com/reel/... link")
             )
+
+        val parsed = if (initialParsed.kind == "share") {
+            resolveShareRedirectSync(initialParsed)
+        } else {
+            initialParsed
+        }
 
         val token = BuildConfig.INSTAGRAM_ACCESS_TOKEN.trim()
         if (hasOfficialAccessToken) {

@@ -167,7 +167,7 @@ service cloud.firestore {
       return data.sharedByUid is string && data.sharedByUid.size() <= 128 &&
              data.sharedByName is string && data.sharedByName.size() >= 1 && data.sharedByName.size() <= 80 &&
              data.reelUrl is string && data.reelUrl.size() >= 15 && data.reelUrl.size() <= 500 &&
-             data.reelUrl.matches('^https://(www\\.)?instagram\\.com/(reel|reels|p)/[a-zA-Z0-9_\\-]+.*$') &&
+             data.reelUrl.matches('^https://(www\\.|m\\.)?instagram\\.com/(reel|reels|p|tv|share)/[a-zA-Z0-9_\\-/]+.*$') &&
              data.shortcode is string && data.shortcode.size() >= 3 && data.shortcode.size() <= 64 &&
              data.shortcode.matches('^[a-zA-Z0-9_\\-]+$') &&
              data.title is string && data.title.size() <= 200 &&

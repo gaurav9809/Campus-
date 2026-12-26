@@ -35,6 +35,28 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun extractReelUrl_handlesShareAndProfileFormats() {
+    val shareReel = InstagramReelClient.extractReelUrlFromSharedText(
+      "Watch this: https://www.instagram.com/share/reel/BA99xYz123/?igsh=abc"
+    )
+    assertNotNull(shareReel)
+    assertEquals("share", shareReel?.kind)
+    assertEquals("https://www.instagram.com/share/reel/BA99xYz123/", shareReel?.canonicalUrl)
+
+    val shareShort = InstagramReelClient.extractReelUrlFromSharedText("https://www.instagram.com/share/BAbcd123")
+    assertNotNull(shareShort)
+    assertEquals("https://www.instagram.com/share/BAbcd123/", shareShort?.canonicalUrl)
+
+    val profileReel = InstagramReelClient.extractReelUrlFromSharedText(
+      "https://www.instagram.com/creator_name/reel/Cxyz9876/?igsh=foo"
+    )
+    assertEquals("https://www.instagram.com/reel/Cxyz9876/", profileReel?.canonicalUrl)
+
+    val shortDomain = InstagramReelClient.extractReelUrlFromSharedText("http://instagr.am/reel/Short123/")
+    assertEquals("https://www.instagram.com/reel/Short123/", shortDomain?.canonicalUrl)
+  }
+
+  @Test
   fun stickerPayload_roundTripsCleanly() {
     val item = com.example.ui.ChatStickerItem("ice_freeze", "Winter Ice", "❄️", "Freeze!")
     val encoded = com.example.ui.encodeStickerPayload(item)

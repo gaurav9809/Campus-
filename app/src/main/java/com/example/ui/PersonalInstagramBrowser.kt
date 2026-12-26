@@ -189,10 +189,41 @@ fun PersonalInstagramBrowser(
         InstagramReelClient.extractReelUrlFromSharedText(currentUrl)
     }
     val latestShareAction = {
-        val freshUrl = webViewRef?.url ?: currentUrl
+        val wv = webViewRef
+        val freshUrl = wv?.url ?: currentUrl
         val reel = InstagramReelClient.extractReelUrlFromSharedText(freshUrl)
         if (reel != null) {
             onShareReelUrl(reel.canonicalUrl)
+        } else if (wv != null) {
+            wv.evaluateJavascript(
+                "(function(){try{" +
+                    "var c=document.querySelector('link[rel=\"canonical\"]');" +
+                    "if(c&&/\\/(reel|reels|p)\\//i.test(c.href))return c.href;" +
+                    "var h=window.innerHeight||700;" +
+                    "var vs=document.querySelectorAll('video');" +
+                    "for(var i=0;i<vs.length;i++){" +
+                    "var r=vs[i].getBoundingClientRect();" +
+                    "if(r.bottom>h*0.2&&r.top<h*0.8){" +
+                    "var p=vs[i].closest('article,div');var depth=0;" +
+                    "while(p&&depth<8){" +
+                    "var a=p.querySelector('a[href*=\"/reel/\"],a[href*=\"/reels/\"],a[href*=\"/p/\"]');" +
+                    "if(a&&a.href)return a.href;" +
+                    "p=p.parentElement;depth++;}" +
+                    "}}" +
+                    "var anyA=document.querySelector('a[href*=\"/reel/\"],a[href*=\"/reels/\"]');" +
+                    "return anyA?anyA.href:'';" +
+                    "}catch(e){return '';}})()"
+            ) { raw ->
+                val domUrl = raw?.trim()?.trim('"').orEmpty()
+                    .replace("\\u002F", "/")
+                    .replace("\\/", "/")
+                val domReel = InstagramReelClient.extractReelUrlFromSharedText(domUrl)
+                if (domReel != null) {
+                    onShareReelUrl(domReel.canonicalUrl)
+                } else {
+                    onOpenManualShare()
+                }
+            }
         } else {
             onOpenManualShare()
         }
