@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -32,7 +31,6 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Badge
@@ -99,7 +97,6 @@ enum class AppTab(
     val unselectedIcon: ImageVector,
     val testTag: String,
 ) {
-    FEED("Feed", Icons.Filled.DynamicFeed, Icons.Outlined.DynamicFeed, "nav_tab_feed"),
     SNAPS("Snaps", Icons.Filled.CameraAlt, Icons.Outlined.CameraAlt, "nav_tab_snaps"),
     REELS("Reels", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle, "nav_tab_reels"),
     CHAT("Chat", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_tab_chat"),
@@ -175,7 +172,7 @@ fun MainAppHost(
         }
     }
 
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.FEED) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.SNAPS) }
     var showShareReelDialog by remember { mutableStateOf(false) }
     var prefilledReelUrl by remember { mutableStateOf("") }
     var showCreateSnapDialog by rememberSaveable { mutableStateOf(false) }
@@ -322,11 +319,11 @@ fun MainAppHost(
         )
     }
 
-    BackHandler(enabled = showCircleSwitcher || currentTab != AppTab.FEED) {
+    BackHandler(enabled = showCircleSwitcher || currentTab != AppTab.SNAPS) {
         if (showCircleSwitcher) {
             vm.openCircleSwitcher(false)
         } else {
-            currentTab = AppTab.FEED
+            currentTab = AppTab.SNAPS
         }
     }
 
@@ -417,7 +414,7 @@ fun MainAppHost(
                                 TopAppBar(
                                     title = {
                                         Column {
-                                            if (currentTab == AppTab.FEED) {
+                                            if (currentTab == AppTab.SNAPS) {
                                                 Text(
                                                     text = "Loopin",
                                                     style = MaterialTheme.typography.headlineSmall.copy(
@@ -436,7 +433,6 @@ fun MainAppHost(
                                             } else {
                                                 Text(
                                                     text = when (currentTab) {
-                                                        AppTab.SNAPS -> "Snaps"
                                                         AppTab.REELS -> "Reels"
                                                         else -> circle.name
                                                     },
@@ -523,7 +519,7 @@ fun MainAppHost(
                         },
                         floatingActionButton = {
                             when (currentTab) {
-                                AppTab.FEED, AppTab.SNAPS -> {
+                                AppTab.SNAPS -> {
                                     ExtendedFloatingActionButton(
                                         onClick = { showCreateSnapDialog = true },
                                         icon = { Icon(Icons.Filled.CameraAlt, contentDescription = null) },
@@ -570,24 +566,6 @@ fun MainAppHost(
                                 )
                         ) {
                             when (currentTab) {
-                                AppTab.FEED -> FeedScreen(
-                                    circle = circle,
-                                    currentUserId = currentUserId,
-                                    currentUserDisplayName = effectiveDisplayName,
-                                    currentUserAvatarBase64 = effectiveAvatarBase64,
-                                    membersById = membersById,
-                                    snapGroups = snapGroups,
-                                    postsState = postsState,
-                                    commentsState = commentsState,
-                                    selectedPostForComments = selectedPostForComments,
-                                    onAddSnap = { showCreateSnapDialog = true },
-                                    onOpenSnapGroup = { vm.openSnapGroup(it.authorId) },
-                                    onOpenMemberProfile = { viewedMemberProfile = it },
-                                    onToggleLike = { vm.togglePostLike(it) },
-                                    onDeletePost = { vm.deletePost(it) },
-                                    onOpenComments = { vm.openComments(it) },
-                                    onAddComment = { postId, text -> vm.addComment(postId, text) },
-                                )
                                 AppTab.SNAPS -> SnapsScreen(
                                     circle = circle,
                                     currentUserId = currentUserId,
@@ -636,7 +614,7 @@ fun MainAppHost(
                                     onStopBroadcast = { vm.stopBroadcastReel() },
                                     onOpenMemberProfile = { viewedMemberProfile = it },
                                     onImmersiveChanged = { isImmersiveReelsActive = it },
-                                    onBackToFeed = { currentTab = AppTab.FEED },
+                                    onBackToFeed = { currentTab = AppTab.SNAPS },
                                 )
                                 AppTab.CHAT -> ChatScreen(
                                     circle = circle,

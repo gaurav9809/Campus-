@@ -204,7 +204,7 @@ fun ReelsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Feed",
+                            contentDescription = "Back to Snaps",
                             tint = Color.White,
                         )
                     }
