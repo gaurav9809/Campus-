@@ -1,10 +1,10 @@
 package com.example.ui
 
 import android.graphics.Bitmap
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import android.media.MediaPlayer
+import android.util.Base64
+import android.view.SurfaceView
+import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,33 +35,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,22 +73,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
-import com.example.core.ImagePresets
-import com.example.core.bitmapToCompressedBase64
 import com.example.core.decodeBase64Bitmap
-import com.example.core.uriToCompressedBase64
 import com.example.data.CircleMember
 import com.example.data.Snap
 import com.example.data.SnapAuthorGroup
 import com.example.ui.components.AvatarCircle
-import com.example.ui.components.SecurityPill
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.storyRingBrush
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Instagram / Snapchat-style horizontal 24-hour Stories & Snaps tray.
@@ -255,299 +248,23 @@ fun StoriesTray(
 }
 
 /**
- * Dialog for creating a 24-hour expiring Snap using zero-permission system Camera or Photo Picker.
- */
-@Composable
-fun CreateSnapDialog(
-    isBusy: Boolean,
-    savedImagePath: String? = null,
-    savedCaption: String = "",
-    onSavedImagePathChange: (String?) -> Unit = {},
-    onSavedCaptionChange: (String) -> Unit = {},
-    onDismiss: () -> Unit,
-    onSendSnap: (imageBase64: String, caption: String?) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var previewUri by remember { mutableStateOf<Uri?>(null) }
-    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var encodedBase64 by remember { mutableStateOf<String?>(null) }
-    var isEncoding by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var caption by remember { mutableStateOf(savedCaption) }
-
-    // Restore captured snap automatically if Activity was recreated while camera was open
-    LaunchedEffect(savedImagePath) {
-        if (!savedImagePath.isNullOrBlank() && encodedBase64 == null) {
-            val file = java.io.File(savedImagePath)
-            if (file.exists() && file.length() > 0L) {
-                val bytes = runCatching { file.readBytes() }.getOrNull()
-                if (bytes != null) {
-                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        previewBitmap = bmp
-                        previewUri = null
-                        encodedBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                    }
-                }
-            }
-        }
-    }
-
-    fun persistSnapBase64(b64: String) {
-        val raw = runCatching { android.util.Base64.decode(b64, android.util.Base64.NO_WRAP) }.getOrNull() ?: return
-        val file = java.io.File(context.cacheDir, "loopin_pending_snap.jpg")
-        if (runCatching { file.writeBytes(raw) }.isSuccess) {
-            onSavedImagePathChange(file.absolutePath)
-        }
-    }
-
-    val galleryPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            previewUri = uri
-            previewBitmap = null
-            errorMsg = null
-            isEncoding = true
-            scope.launch {
-                val b64 = uriToCompressedBase64(
-                    context = context,
-                    uri = uri,
-                    maxEdgePx = ImagePresets.SNAP_MAX_EDGE_PX,
-                    maxBytes = ImagePresets.SNAP_MAX_BYTES,
-                )
-                isEncoding = false
-                if (b64 != null) {
-                    encodedBase64 = b64
-                    persistSnapBase64(b64)
-                } else {
-                    previewUri = null
-                    errorMsg = "Could not process this image. Try another photo."
-                }
-            }
-        }
-    }
-
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) {
-            previewBitmap = bitmap
-            previewUri = null
-            errorMsg = null
-            isEncoding = true
-            scope.launch {
-                val b64 = bitmapToCompressedBase64(
-                    bitmap = bitmap,
-                    maxEdgePx = ImagePresets.SNAP_MAX_EDGE_PX,
-                    maxBytes = ImagePresets.SNAP_MAX_BYTES,
-                )
-                isEncoding = false
-                if (b64 != null) {
-                    encodedBase64 = b64
-                    persistSnapBase64(b64)
-                } else {
-                    previewBitmap = null
-                    errorMsg = "Could not compress camera snap."
-                }
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Send 24h Snap")
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecurityPill(
-                    text = "Auto-deletes in 24 hours · View-only",
-                    icon = Icons.Filled.Schedule,
-                    color = MaterialTheme.colorScheme.primary,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                )
-
-                if (previewUri != null || previewBitmap != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(3f / 4f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.Black),
-                    ) {
-                        when {
-                            previewBitmap != null -> Image(
-                                bitmap = previewBitmap!!.asImageBitmap(),
-                                contentDescription = "Snap camera preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            previewUri != null -> AsyncImage(
-                                model = previewUri,
-                                contentDescription = "Snap gallery preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        if (caption.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = 0.58f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = caption,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CameraAlt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Capture a moment or pick a photo",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    OutlinedButton(
-                        onClick = { runCatching { cameraLauncher.launch(null) } },
-                        enabled = !isEncoding,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("snap_camera_button"),
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Camera")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            galleryPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        enabled = !isEncoding,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("snap_gallery_button"),
-                    ) {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Gallery")
-                    }
-                }
-
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = {
-                        val trimmed = it.take(180)
-                        caption = trimmed
-                        onSavedCaptionChange(trimmed)
-                    },
-                    label = { Text("Snap caption (optional)") },
-                    placeholder = { Text("College canteen vibes") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("snap_caption_input"),
-                )
-
-                if (isEncoding) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text("Preparing snap…", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg ?: "",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val b64 = encodedBase64 ?: return@Button
-                    onSendSnap(b64, caption.trim().ifBlank { null })
-                },
-                enabled = encodedBase64 != null && !isBusy && !isEncoding,
-                modifier = Modifier.testTag("submit_snap_button"),
-            ) {
-                Text("Send Snap")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-
-/**
- * Full-screen Instagram/Snapchat-style 24h Snap Viewer with FLAG_SECURE screenshot protection,
- * animated segmented progress bars, tap left/right navigation, countdown timer, and encrypted reply.
+ * Full-screen Instagram/Snapchat-style 24h Snap Viewer supporting both Photo and Video Snaps
+ * with FLAG_SECURE screenshot protection, segmented progress bars, tap left/right navigation,
+ * countdown timer, and encrypted reply.
  */
 @Composable
 fun SnapViewerDialog(
     group: SnapAuthorGroup,
     currentUserId: String,
     isAdmin: Boolean,
+    authorDisplayName: String = group.authorName,
     authorAvatarBase64: String? = null,
     onDismiss: () -> Unit,
     onViewed: (String) -> Unit,
     onDelete: (String) -> Unit,
     onReply: (Snap, String) -> Unit,
 ) {
+    val context = LocalContext.current
     val snaps = group.snaps
     if (snaps.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -562,18 +279,49 @@ fun SnapViewerDialog(
     val currentSnap = snaps[safeIndex]
     var progress by remember(currentSnap.id) { mutableFloatStateOf(0f) }
     var replyDraft by remember { mutableStateOf("") }
-    var decodedBitmap by remember(currentSnap.imageBase64) { mutableStateOf<Bitmap?>(null) }
+    var isMuted by remember { mutableStateOf(false) }
+    var decodedBitmap by remember(currentSnap.id, currentSnap.imageBase64) { mutableStateOf<Bitmap?>(null) }
+    var videoCachePath by remember(currentSnap.id) { mutableStateOf<String?>(null) }
+    var videoDurationMs by remember(currentSnap.id) { mutableLongStateOf(10_000L) }
+    var viewerMediaPlayer by remember(currentSnap.id) { mutableStateOf<MediaPlayer?>(null) }
 
-    LaunchedEffect(currentSnap.imageBase64) {
-        decodedBitmap = decodeBase64Bitmap(currentSnap.imageBase64)
+    LaunchedEffect(currentSnap.id, currentSnap.imageBase64, currentSnap.videoBase64) {
+        if (currentSnap.isVideo) {
+            val b64 = currentSnap.videoBase64.orEmpty()
+            val tempFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = Base64.decode(b64, Base64.NO_WRAP)
+                    val out = File(context.cacheDir, "loopin_view_${currentSnap.id}.mp4")
+                    out.writeBytes(bytes)
+                    out.absolutePath
+                }.getOrNull()
+            }
+            videoCachePath = tempFile
+        } else {
+            videoCachePath = null
+            decodedBitmap = decodeBase64Bitmap(currentSnap.imageBase64)
+        }
     }
 
-    // Mark viewed and run 6-second auto-advance bar (pauses while typing a reply)
-    LaunchedEffect(currentSnap.id, replyDraft.isNotBlank()) {
+    DisposableEffect(currentSnap.id) {
+        onDispose {
+            runCatching {
+                File(context.cacheDir, "loopin_view_${currentSnap.id}.mp4").delete()
+            }
+        }
+    }
+
+    LaunchedEffect(isMuted, viewerMediaPlayer) {
+        val vol = if (isMuted) 0f else 1f
+        runCatching { viewerMediaPlayer?.setVolume(vol, vol) }
+    }
+
+    // Mark viewed and run auto-advance bar (6s for photos, video duration up to 12s for videos)
+    LaunchedEffect(currentSnap.id, replyDraft.isNotBlank(), videoDurationMs) {
         onViewed(currentSnap.id)
         if (replyDraft.isNotBlank()) return@LaunchedEffect
         val stepMs = 60L
-        val totalMs = 6000L
+        val totalMs = if (currentSnap.isVideo) videoDurationMs.coerceIn(2000L, 12_000L) else 6000L
         while (progress < 1f) {
             delay(stepMs)
             progress = (progress + stepMs.toFloat() / totalMs.toFloat()).coerceAtMost(1f)
@@ -599,18 +347,55 @@ fun SnapViewerDialog(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .imePadding(),
         ) {
-            // Main Snap Image
-            decodedBitmap?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Snap by ${currentSnap.authorName}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+            // Main Snap Media (Video or Photo)
+            if (currentSnap.isVideo) {
+                val path = videoCachePath
+                if (path != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                (this as? SurfaceView)?.setSecure(true)
+                                setVideoPath(path)
+                                setOnPreparedListener { mp ->
+                                    viewerMediaPlayer = mp
+                                    mp.isLooping = true
+                                    val vol = if (isMuted) 0f else 1f
+                                    mp.setVolume(vol, vol)
+                                    if (mp.duration > 0) {
+                                        videoDurationMs = mp.duration.toLong()
+                                    }
+                                    start()
+                                }
+                            }
+                        },
+                        update = { vv ->
+                            val vol = if (isMuted) 0f else 1f
+                            runCatching { viewerMediaPlayer?.setVolume(vol, vol) }
+                            if (!vv.isPlaying) {
+                                runCatching { vv.start() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            } else {
+                decodedBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Snap by ${currentSnap.authorName}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } ?: CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center),
                 )
-            } ?: CircularProgressIndicator(
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center),
-            )
+            }
 
             // Invisible left / right tap zones to jump prev / next
             Row(modifier = Modifier.fillMaxSize()) {
@@ -677,14 +462,14 @@ fun SnapViewerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     AvatarCircle(
-                        name = currentSnap.authorName,
+                        name = authorDisplayName,
                         size = 36.dp,
                         avatarBase64 = authorAvatarBase64,
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = currentSnap.authorName,
+                            text = authorDisplayName,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                         )
@@ -701,6 +486,18 @@ fun SnapViewerDialog(
                                 text = "· ${currentSnap.remainingLabel()}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                    if (currentSnap.isVideo) {
+                        IconButton(
+                            onClick = { isMuted = !isMuted },
+                            modifier = Modifier.testTag("snap_viewer_mute_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                                tint = Color.White,
                             )
                         }
                     }
@@ -772,7 +569,7 @@ fun SnapViewerDialog(
                         )
                     }
                     Text(
-                        text = "Screenshots blocked · 24h",
+                        text = if (currentSnap.isVideo) "Video · 24h · Blocked SS" else "Screenshots blocked · 24h",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.65f),
                     )

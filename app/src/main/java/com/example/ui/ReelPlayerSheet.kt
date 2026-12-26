@@ -81,11 +81,10 @@ internal const val FULLSCREEN_EMBED_REEL_JS =
         "if(!document.getElementById(id)){" +
         "var s=document.createElement('style');s.id=id;" +
         "s.textContent='" +
-        "html,body{margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important;width:100vw!important;height:100vh!important;}" +
-        ".EmbedFrame,.Embed,.Content,iframe,video{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#000!important;}" +
+        "html,body{margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important;width:100vw!important;height:100vh!important;display:flex!important;align-items:center!important;justify-content:center!important;}" +
+        ".EmbedFrame,.Embed,.Content,iframe{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#000!important;}" +
         ".Header,.Footer,.HoverCard,.Caption,.SocialProof,.Feedback,.EmbedSidecar{display:none!important;}" +
-        "video{object-fit:cover!important;transform:translateZ(0);backface-visibility:hidden;}" +
-        "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}" +
+        "video{width:100%!important;height:100%!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;background:#000!important;}" +
         "';" +
         "(document.head||de).appendChild(s);" +
         "}" +
@@ -195,9 +194,6 @@ fun ViewOnlyReelWebView(
                             displayZoomControls = false
                             loadWithOverviewMode = true
                             useWideViewPort = true
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                offscreenPreRaster = true
-                            }
                             userAgentString = buildMobileChromeUserAgent(userAgentString)
                         }
                         webChromeClient = WebChromeClient()

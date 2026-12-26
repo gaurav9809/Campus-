@@ -1048,12 +1048,21 @@ class CircleRepository(
         imageBase64: String,
         caption: String?,
         authorNameOverride: String? = null,
+        mediaType: String = "IMAGE",
+        videoBase64: String? = null,
     ): Result<Unit> {
         val path = "circles/$circleId/snaps"
         return try {
             val uid = requireUserId()
-            require(imageBase64.isNotBlank() && imageBase64.length <= 500_000) {
-                "Snap image is too large. Please pick a smaller photo."
+            val normalizedType = if (mediaType == "VIDEO") "VIDEO" else "IMAGE"
+            val combinedSize = imageBase64.length + (videoBase64?.length ?: 0)
+            require(imageBase64.isNotBlank() && combinedSize <= 920_000) {
+                "Snap media is too large. Try a shorter video or another photo."
+            }
+            if (normalizedType == "VIDEO") {
+                require(!videoBase64.isNullOrBlank()) {
+                    "Video snap could not be recorded. Please try again."
+                }
             }
             val authorName = authorNameOverride?.trim()?.take(80)?.ifBlank { null } ?: displayNameOrFallback()
             val cleanCaption = caption?.trim()?.take(180)?.ifBlank { null }
@@ -1062,6 +1071,8 @@ class CircleRepository(
                 "authorId" to uid,
                 "authorName" to authorName,
                 "imageBase64" to imageBase64,
+                "mediaType" to normalizedType,
+                "videoBase64" to if (normalizedType == "VIDEO") videoBase64 else null,
                 "caption" to cleanCaption,
                 "viewedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),

@@ -207,12 +207,17 @@ data class Snap(
     val authorId: String = "",
     val authorName: String = "",
     val imageBase64: String = "",
+    val mediaType: String = "IMAGE",
+    val videoBase64: String? = null,
     val caption: String? = null,
     val viewedByUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
 ) {
+    val isVideo: Boolean
+        get() = mediaType == "VIDEO" && !videoBase64.isNullOrBlank()
+
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
         val expMs = expiresAt?.toDate()?.time ?: return false
         return expMs <= nowMs

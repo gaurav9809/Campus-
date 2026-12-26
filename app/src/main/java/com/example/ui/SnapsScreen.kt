@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -276,6 +277,23 @@ private fun SnapGridCard(
                 modifier = Modifier.align(Alignment.Center).size(24.dp),
                 strokeWidth = 2.dp,
             )
+        }
+
+        if (snap.isVideo) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.58f),
+                modifier = Modifier.align(Alignment.Center).size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Video Snap",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
         }
 
         // Top gradient + timer pill + explicit Delete button

@@ -1,6 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
@@ -70,6 +75,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.core.LoopinNotificationManager
+import com.example.core.NotificationPreferences
+import com.example.core.NotificationSettings
 import com.example.core.UiState
 import com.example.core.signOutUser
 import com.example.data.CircleMember
@@ -107,6 +115,8 @@ fun MainAppHost(
     onSelectTheme: (AppThemeOption) -> Unit,
     sharedText: String? = null,
     onConsumeSharedText: () -> Unit = {},
+    openTabTarget: String? = null,
+    onConsumeOpenTabTarget: () -> Unit = {},
     onReelsActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -145,6 +155,7 @@ fun MainAppHost(
     val selectedReelForComments by vm.selectedReelForComments.collectAsStateWithLifecycle()
     val activeReelForPlayer by vm.activeReelForPlayer.collectAsStateWithLifecycle()
     val activeSnaps by vm.activeSnapsList.collectAsStateWithLifecycle()
+    val snapsLoadedForCircleId by vm.snapsLoadedForCircleId.collectAsStateWithLifecycle()
     val snapGroups by vm.snapGroupsState.collectAsStateWithLifecycle()
     val activeSnapAuthorId by vm.activeSnapGroupAuthorId.collectAsStateWithLifecycle()
     val showCircleSwitcher by vm.showCircleSwitcher.collectAsStateWithLifecycle()
@@ -165,15 +176,99 @@ fun MainAppHost(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.FEED) }
-    var showCreatePostDialog by remember { mutableStateOf(false) }
     var showShareReelDialog by remember { mutableStateOf(false) }
     var prefilledReelUrl by remember { mutableStateOf("") }
     var showCreateSnapDialog by rememberSaveable { mutableStateOf(false) }
-    var pendingSnapImagePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingSnapCaption by rememberSaveable { mutableStateOf("") }
     var showThemePickerSheet by remember { mutableStateOf(false) }
+    var showNotificationSettingsSheet by remember { mutableStateOf(false) }
     var showAdminPanelSheet by remember { mutableStateOf(false) }
     var viewedMemberProfile by remember { mutableStateOf<CircleMember?>(null) }
+
+    val notificationSettings by NotificationPreferences.observeSettings(context)
+        .collectAsStateWithLifecycle(initialValue = NotificationSettings())
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !LoopinNotificationManager.hasPostNotificationPermission(context)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(notificationSettings.soundVersion) {
+        LoopinNotificationManager.ensureChannel(context, notificationSettings)
+    }
+
+    LaunchedEffect(openTabTarget) {
+        val target = openTabTarget ?: return@LaunchedEffect
+        when (target) {
+            LoopinNotificationManager.TAB_SNAPS -> currentTab = AppTab.SNAPS
+            LoopinNotificationManager.TAB_REELS -> currentTab = AppTab.REELS
+        }
+        onConsumeOpenTabTarget()
+    }
+
+    // Baseline-tracked real-time notifications for incoming Snaps & Reels from friends
+    var snapBaselineCircleId by remember { mutableStateOf<String?>(null) }
+    val seenSnapIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(activeCircle?.id, snapsLoadedForCircleId, activeSnaps) {
+        val circleId = activeCircle?.id ?: return@LaunchedEffect
+        if (snapsLoadedForCircleId != circleId) return@LaunchedEffect
+        if (snapBaselineCircleId != circleId) {
+            snapBaselineCircleId = circleId
+            seenSnapIds.clear()
+            activeSnaps.forEach { seenSnapIds.add(it.id) }
+            return@LaunchedEffect
+        }
+        val newSnaps = activeSnaps.filter { it.id !in seenSnapIds }
+        activeSnaps.forEach { seenSnapIds.add(it.id) }
+        newSnaps
+            .filter { it.authorId != currentUserId }
+            .forEach { snap ->
+                val sender = membersById[snap.authorId]
+                LoopinNotificationManager.showSnapNotification(
+                    context = context,
+                    settings = notificationSettings,
+                    senderName = sender?.displayName ?: snap.authorName,
+                    senderAvatarBase64 = sender?.avatarBase64,
+                    caption = snap.caption,
+                    isVideo = snap.isVideo,
+                    snapId = snap.id,
+                )
+            }
+    }
+
+    var reelBaselineCircleId by remember { mutableStateOf<String?>(null) }
+    val seenReelIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(activeCircle?.id, reelsState) {
+        val circleId = activeCircle?.id ?: return@LaunchedEffect
+        val list = (reelsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (reelBaselineCircleId != circleId) {
+            reelBaselineCircleId = circleId
+            seenReelIds.clear()
+            list.forEach { seenReelIds.add(it.id) }
+            return@LaunchedEffect
+        }
+        val newReels = list.filter { it.id !in seenReelIds }
+        list.forEach { seenReelIds.add(it.id) }
+        newReels
+            .filter { it.sharedByUid != currentUserId }
+            .forEach { reel ->
+                val sender = membersById[reel.sharedByUid]
+                LoopinNotificationManager.showReelNotification(
+                    context = context,
+                    settings = notificationSettings,
+                    senderName = sender?.displayName ?: reel.sharedByName,
+                    senderAvatarBase64 = sender?.avatarBase64,
+                    reelTitle = reel.captionNote?.takeIf { it.isNotBlank() } ?: reel.title,
+                    reelId = reel.id,
+                )
+            }
+    }
 
     LaunchedEffect(currentTab, activeReelForPlayer) {
         onReelsActiveChanged(currentTab == AppTab.REELS || activeReelForPlayer != null)
@@ -210,6 +305,7 @@ fun MainAppHost(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     when {
         circlesState is UiState.Loading -> {
             Box(
@@ -367,6 +463,15 @@ fun MainAppHost(
                                             )
                                         }
                                         IconButton(
+                                            onClick = { showNotificationSettingsSheet = true },
+                                            modifier = Modifier.testTag("top_bar_notifications_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.NotificationsActive,
+                                                contentDescription = "Notification sound settings",
+                                            )
+                                        }
+                                        IconButton(
                                             onClick = { showThemePickerSheet = true },
                                             modifier = Modifier.testTag("top_bar_theme_button"),
                                         ) {
@@ -393,21 +498,11 @@ fun MainAppHost(
                         },
                         floatingActionButton = {
                             when (currentTab) {
-                                AppTab.FEED -> {
-                                    ExtendedFloatingActionButton(
-                                        onClick = { showCreatePostDialog = true },
-                                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                                        text = { Text("New Post") },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.testTag("fab_new_post"),
-                                    )
-                                }
-                                AppTab.SNAPS -> {
+                                AppTab.FEED, AppTab.SNAPS -> {
                                     ExtendedFloatingActionButton(
                                         onClick = { showCreateSnapDialog = true },
                                         icon = { Icon(Icons.Filled.CameraAlt, contentDescription = null) },
-                                        text = { Text("New Snap") },
+                                        text = { Text("Snap") },
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.testTag("fab_new_snap"),
@@ -460,13 +555,9 @@ fun MainAppHost(
                                     postsState = postsState,
                                     commentsState = commentsState,
                                     selectedPostForComments = selectedPostForComments,
-                                    showCreateDialog = showCreatePostDialog,
-                                    isBusy = isBusy,
                                     onAddSnap = { showCreateSnapDialog = true },
                                     onOpenSnapGroup = { vm.openSnapGroup(it.authorId) },
                                     onOpenMemberProfile = { viewedMemberProfile = it },
-                                    onDismissCreateDialog = { showCreatePostDialog = false },
-                                    onCreatePost = { cap, tag, img -> vm.createPost(cap, tag, img) },
                                     onToggleLike = { vm.togglePostLike(it) },
                                     onDeletePost = { vm.deletePost(it) },
                                     onOpenComments = { vm.openComments(it) },
@@ -489,6 +580,7 @@ fun MainAppHost(
                                     currentUserId = currentUserId,
                                     isAppCreator = vm.isAppCreator,
                                     canWatchReels = membersById[currentUserId]?.canWatchReels ?: true,
+                                    membersById = membersById,
                                     reelsState = reelsState,
                                     commentsState = reelCommentsState,
                                     selectedReelForComments = selectedReelForComments,
@@ -517,6 +609,7 @@ fun MainAppHost(
                                     onDeleteComment = { reelId, commentId -> vm.deleteReelComment(reelId, commentId) },
                                     onBroadcastReel = { vm.broadcastReelToAll(it) },
                                     onStopBroadcast = { vm.stopBroadcastReel() },
+                                    onOpenMemberProfile = { viewedMemberProfile = it },
                                     onImmersiveChanged = { isImmersiveReelsActive = it },
                                     onBackToFeed = { currentTab = AppTab.FEED },
                                 )
@@ -556,6 +649,8 @@ fun MainAppHost(
                                     onRemoveMember = { vm.removeOrDeclineMember(it) },
                                     onRotateCode = { vm.rotateInviteCode() },
                                     onToggleInviteActive = { vm.toggleInviteActive(it) },
+                                    notificationSoundLabel = notificationSettings.soundLabel,
+                                    onOpenNotificationSettings = { showNotificationSettingsSheet = true },
                                     onOpenThemePicker = { showThemePickerSheet = true },
                                     onOpenCircleSwitcher = { vm.openCircleSwitcher(true) },
                                     onOpenMemberProfile = { viewedMemberProfile = it },
@@ -579,37 +674,32 @@ fun MainAppHost(
     }
 
     if (showCreateSnapDialog) {
-        CreateSnapDialog(
+        InAppSnapCameraDialog(
             isBusy = isBusy,
-            savedImagePath = pendingSnapImagePath,
-            savedCaption = pendingSnapCaption,
-            onSavedImagePathChange = { pendingSnapImagePath = it },
-            onSavedCaptionChange = { pendingSnapCaption = it },
-            onDismiss = {
-                showCreateSnapDialog = false
-                pendingSnapImagePath?.let { path -> runCatching { java.io.File(path).delete() } }
-                pendingSnapImagePath = null
-                pendingSnapCaption = ""
-            },
-            onSendSnap = { base64, caption ->
-                vm.createSnap(base64, caption)
-                showCreateSnapDialog = false
-                pendingSnapImagePath?.let { path -> runCatching { java.io.File(path).delete() } }
-                pendingSnapImagePath = null
-                pendingSnapCaption = ""
+            onDismiss = { showCreateSnapDialog = false },
+            onSendSnap = { imageBase64, caption, mediaType, videoBase64 ->
+                vm.createSnap(
+                    imageBase64 = imageBase64,
+                    caption = caption,
+                    mediaType = mediaType,
+                    videoBase64 = videoBase64,
+                )
             },
         )
+    }
     }
 
     val activeSnapGroup = remember(activeSnapAuthorId, snapGroups) {
         activeSnapAuthorId?.let { id -> snapGroups.firstOrNull { it.authorId == id } }
     }
     if (activeSnapGroup != null) {
+        val snapAuthorMember = membersById[activeSnapGroup.authorId]
         SnapViewerDialog(
             group = activeSnapGroup,
             currentUserId = currentUserId,
             isAdmin = activeCircle?.adminUid == currentUserId,
-            authorAvatarBase64 = membersById[activeSnapGroup.authorId]?.avatarBase64,
+            authorDisplayName = snapAuthorMember?.displayName ?: activeSnapGroup.authorName,
+            authorAvatarBase64 = snapAuthorMember?.avatarBase64,
             onDismiss = { vm.openSnapGroup(null) },
             onViewed = { snapId -> vm.markSnapViewed(snapId) },
             onDelete = { snapId -> vm.deleteSnap(snapId) },
@@ -633,6 +723,25 @@ fun MainAppHost(
             currentTheme = currentTheme,
             onSelectTheme = onSelectTheme,
             onDismiss = { showThemePickerSheet = false },
+        )
+    }
+
+    if (showNotificationSettingsSheet) {
+        NotificationSettingsSheet(
+            settings = notificationSettings,
+            currentUserName = effectiveDisplayName,
+            currentUserAvatarBase64 = effectiveAvatarBase64,
+            onToggleSnaps = { enabled ->
+                scope.launch { NotificationPreferences.setSnapsEnabled(context, enabled) }
+            },
+            onToggleReels = { enabled ->
+                scope.launch { NotificationPreferences.setReelsEnabled(context, enabled) }
+            },
+            onSelectSound = { uriStr, label ->
+                scope.launch { NotificationPreferences.setSound(context, uriStr, label) }
+            },
+            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { showNotificationSettingsSheet = false },
         )
     }
 

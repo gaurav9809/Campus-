@@ -1,10 +1,6 @@
 package com.example.ui
 
 import android.graphics.Bitmap
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -27,19 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -49,33 +37,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.example.core.ImagePresets
 import com.example.core.UiState
 import com.example.core.decodeBase64Bitmap
-import com.example.core.uriToPostBase64Result
 import com.example.data.Circle
 import com.example.data.CircleMember
 import com.example.data.Post
@@ -83,9 +64,7 @@ import com.example.data.PostComment
 import com.example.data.SnapAuthorGroup
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.SecurityPill
 import com.example.ui.components.formatRelativeTime
-import kotlinx.coroutines.launch
 
 private val POST_TAGS = listOf("All", "Campus", "Memes", "Plans", "Study", "Events")
 
@@ -101,13 +80,9 @@ fun FeedScreen(
     postsState: UiState<List<Post>>,
     commentsState: UiState<List<PostComment>>,
     selectedPostForComments: Post?,
-    showCreateDialog: Boolean,
-    isBusy: Boolean,
     onAddSnap: () -> Unit,
     onOpenSnapGroup: (SnapAuthorGroup) -> Unit,
     onOpenMemberProfile: (CircleMember) -> Unit = {},
-    onDismissCreateDialog: () -> Unit,
-    onCreatePost: (caption: String, tag: String, imageBase64: String?) -> Unit,
     onToggleLike: (String) -> Unit,
     onDeletePost: (String) -> Unit,
     onOpenComments: (Post?) -> Unit,
@@ -193,8 +168,8 @@ fun FeedScreen(
                     item(key = "feed_empty") {
                         EmptyStatePanel(
                             icon = Icons.Filled.DynamicFeed,
-                            title = if (selectedFilter == "All") "No posts yet" else "No $selectedFilter posts",
-                            subtitle = "Drop a campus update, meme, or weekend plan for your circle — or tap Add Snap above!",
+                            title = if (selectedFilter == "All") "No moments yet" else "No $selectedFilter moments",
+                            subtitle = "Tap Snap below or Add Snap above to capture a photo or hold for a 24h video Snap!",
                         )
                     }
                 } else {
@@ -215,17 +190,6 @@ fun FeedScreen(
                 }
             }
         }
-    }
-
-    if (showCreateDialog) {
-        CreatePostDialog(
-            isBusy = isBusy,
-            onDismiss = onDismissCreateDialog,
-            onSubmit = { caption, tag, imageBase64 ->
-                onCreatePost(caption, tag, imageBase64)
-                onDismissCreateDialog()
-            },
-        )
     }
 
     if (selectedPostForComments != null) {
@@ -388,151 +352,6 @@ private fun PostCard(
         }
     }
     }
-}
-
-@Composable
-private fun CreatePostDialog(
-    isBusy: Boolean,
-    onDismiss: () -> Unit,
-    onSubmit: (caption: String, tag: String, imageBase64: String?) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var caption by remember { mutableStateOf("") }
-    var selectedTag by remember { mutableStateOf("Campus") }
-    var pickedUri by remember { mutableStateOf<Uri?>(null) }
-    var encodedImage by remember { mutableStateOf<String?>(null) }
-    var encodingPhoto by remember { mutableStateOf(false) }
-    var photoError by remember { mutableStateOf<String?>(null) }
-
-    // Zero-permission Android Photo Picker (Play Policy compliant)
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            pickedUri = uri
-            photoError = null
-            encodingPhoto = true
-            scope.launch {
-                uriToPostBase64Result(context = context, uri = uri)
-                    .onSuccess { b64 ->
-                        encodedImage = b64
-                    }
-                    .onFailure { err ->
-                        pickedUri = null
-                        photoError = err.message ?: "Could not prepare this photo. Try another image."
-                    }
-                encodingPhoto = false
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("New Circle Post") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecurityPill(
-                    text = "Auto-deletes in 24h · Up to 10 MB",
-                    icon = Icons.Filled.Schedule,
-                    color = MaterialTheme.colorScheme.primary,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                )
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it.take(1000) },
-                    label = { Text("What's happening on campus?") },
-                    minLines = 3,
-                    maxLines = 5,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("post_caption_input"),
-                )
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(POST_TAGS.filter { it != "All" }) { tag ->
-                        FilterChip(
-                            selected = selectedTag == tag,
-                            onClick = { selectedTag = tag },
-                            label = { Text(tag) },
-                        )
-                    }
-                }
-
-                if (pickedUri != null) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        AsyncImage(
-                            model = pickedUri,
-                            contentDescription = "Selected post image",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                        )
-                        IconButton(
-                            onClick = {
-                                pickedUri = null
-                                encodedImage = null
-                            },
-                            modifier = Modifier.align(Alignment.TopEnd),
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50.dp),
-                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "Remove photo",
-                                    modifier = Modifier.padding(4.dp).size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    enabled = !encodingPhoto,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pick_photo_button"),
-                ) {
-                    if (encodingPhoto) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Preparing photo…")
-                    } else {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (pickedUri == null) "Attach Photo (up to 10 MB)" else "Change Photo")
-                    }
-                }
-
-                if (photoError != null) {
-                    Text(photoError ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmit(caption, selectedTag, encodedImage) },
-                enabled = caption.isNotBlank() && !isBusy && !encodingPhoto,
-                modifier = Modifier.testTag("submit_post_button"),
-            ) {
-                Text("Post")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

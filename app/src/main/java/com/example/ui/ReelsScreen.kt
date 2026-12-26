@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +88,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.UiState
 import com.example.data.Circle
+import com.example.data.CircleMember
 import com.example.data.InstagramReelClient
 import com.example.data.PostComment
 import com.example.data.SharedReel
@@ -123,6 +125,7 @@ fun ReelsScreen(
     currentUserId: String,
     isAppCreator: Boolean = false,
     canWatchReels: Boolean = true,
+    membersById: Map<String, CircleMember> = emptyMap(),
     reelsState: UiState<List<SharedReel>>,
     commentsState: UiState<List<PostComment>>,
     selectedReelForComments: SharedReel?,
@@ -140,6 +143,7 @@ fun ReelsScreen(
     onDeleteComment: (reelId: String, commentId: String) -> Unit,
     onBroadcastReel: (SharedReel) -> Unit = {},
     onStopBroadcast: () -> Unit = {},
+    onOpenMemberProfile: (CircleMember) -> Unit = {},
     onImmersiveChanged: (Boolean) -> Unit = {},
     onBackToFeed: () -> Unit = {},
 ) {
@@ -369,8 +373,11 @@ fun ReelsScreen(
                         val reel = reels[page]
                         val isActivePage = pagerState.currentPage == page
                         val isLive = liveId == reel.id
+                        val sharerMember = membersById[reel.sharedByUid]
                         ReelFeedPage(
                             reel = reel,
+                            sharerName = sharerMember?.displayName ?: reel.sharedByName,
+                            sharerAvatarBase64 = sharerMember?.avatarBase64,
                             pageIndex = page,
                             totalCount = reels.size,
                             isActivePage = isActivePage,
@@ -378,6 +385,7 @@ fun ReelsScreen(
                             isLiveBroadcast = isLive,
                             currentUserId = currentUserId,
                             canDelete = reel.sharedByUid == currentUserId || isAdmin,
+                            onSharerClick = { sharerMember?.let(onOpenMemberProfile) },
                             onLike = { onToggleLike(reel.id) },
                             onComment = { onOpenComments(reel) },
                             onShareNew = onOpenShareDialog,
@@ -416,6 +424,7 @@ fun ReelsScreen(
             reel = selectedReelForComments,
             currentUserId = currentUserId,
             isAdmin = isAdmin,
+            membersById = membersById,
             commentsState = commentsState,
             onDismiss = { onOpenComments(null) },
             onAddComment = { text -> onAddComment(selectedReelForComments.id, text) },
@@ -565,6 +574,8 @@ private fun ReelsEmptyState(
 @Composable
 private fun ReelFeedPage(
     reel: SharedReel,
+    sharerName: String,
+    sharerAvatarBase64: String?,
     pageIndex: Int,
     totalCount: Int,
     isActivePage: Boolean,
@@ -572,6 +583,7 @@ private fun ReelFeedPage(
     isLiveBroadcast: Boolean,
     currentUserId: String,
     canDelete: Boolean,
+    onSharerClick: () -> Unit,
     onLike: () -> Unit,
     onComment: () -> Unit,
     onShareNew: () -> Unit,
@@ -617,29 +629,14 @@ private fun ReelFeedPage(
             }
         }
 
-        // Top translucent status badge overlay
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
-                    )
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .align(Alignment.TopCenter),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            SecurityPill(
-                text = "View-only · No downloads",
-                icon = Icons.Filled.Lock,
-                color = MaterialTheme.colorScheme.secondary,
-                containerColor = Color.Black.copy(alpha = 0.42f),
-            )
+        // Minimal page counter (only shown when more than 1 Reel exists)
+        if (totalCount > 1) {
             Surface(
                 shape = RoundedCornerShape(50.dp),
-                color = Color.Black.copy(alpha = 0.45f),
+                color = Color.Black.copy(alpha = 0.42f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 12.dp, top = 8.dp),
             ) {
                 Text(
                     text = "${pageIndex + 1} / $totalCount",
@@ -650,46 +647,68 @@ private fun ReelFeedPage(
             }
         }
 
-        // Bottom caption overlay with dark gradient scrim
+        // Clean bottom overlay with sharer's avatar photo, display name, and caption
         Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                    )
-                )
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 14.dp, end = 76.dp, top = 28.dp, bottom = 16.dp)
+                .padding(start = 14.dp, end = 76.dp, bottom = 18.dp)
                 .align(Alignment.BottomStart),
         ) {
-            Text(
-                text = reel.title.ifBlank { "Shared Reel" },
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Shared by ${reel.sharedByName} · ${formatRelativeTime(reel.createdAt)} · @${reel.authorHandle}",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!reel.captionNote.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(Color.Black.copy(alpha = 0.44f))
+                    .clickable(onClick = onSharerClick)
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("reel_sharer_chip_${reel.id}"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AvatarCircle(
+                        name = sharerName,
+                        size = 34.dp,
+                        avatarBase64 = sharerAvatarBase64,
+                    )
+                }
+                Column {
+                    Text(
+                        text = sharerName.ifBlank { "Friend" },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (reel.authorHandle.isNotBlank()) "@${reel.authorHandle}" else "Shared a Reel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            val subText = reel.captionNote?.takeIf { it.isNotBlank() } ?: reel.title.takeIf { it.isNotBlank() }
+            if (!subText.isNullOrBlank()) {
                 Text(
-                    text = reel.captionNote,
+                    text = subText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.94f),
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // Overlaid Instagram-style right action rail
+        // Clean minimal Instagram-style right action rail
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -716,19 +735,11 @@ private fun ReelFeedPage(
             )
             ReelRailButton(
                 icon = Icons.Filled.AddLink,
-                label = "Add",
+                label = "Share",
                 contentDescription = "Share a new reel",
-                tint = MaterialTheme.colorScheme.secondary,
+                tint = Color.White,
                 onClick = onShareNew,
                 testTag = "rail_share_reel_button",
-            )
-            ReelRailButton(
-                icon = Icons.AutoMirrored.Filled.OpenInNew,
-                label = "IG",
-                contentDescription = "Open my Instagram app to browse and share reels",
-                tint = Color.White,
-                onClick = onOpenInstagram,
-                testTag = "rail_open_instagram_button",
             )
             if (isAdmin) {
                 ReelRailButton(
@@ -800,6 +811,7 @@ private fun ReelCommentsSheet(
     reel: SharedReel,
     currentUserId: String,
     isAdmin: Boolean,
+    membersById: Map<String, CircleMember>,
     commentsState: UiState<List<PostComment>>,
     onDismiss: () -> Unit,
     onAddComment: (String) -> Unit,
@@ -856,15 +868,21 @@ private fun ReelCommentsSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             items(commentsState.data, key = { it.id }) { comment ->
+                                val member = membersById[comment.authorId]
+                                val displayAuthor = member?.displayName ?: comment.authorName
                                 Row(
                                     verticalAlignment = Alignment.Top,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    AvatarCircle(name = comment.authorName, size = 32.dp)
+                                    AvatarCircle(
+                                        name = displayAuthor,
+                                        size = 32.dp,
+                                        avatarBase64 = member?.avatarBase64,
+                                    )
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(comment.authorName, style = MaterialTheme.typography.labelLarge)
+                                            Text(displayAuthor, style = MaterialTheme.typography.labelLarge)
                                             Text(
                                                 formatRelativeTime(comment.createdAt),
                                                 style = MaterialTheme.typography.labelSmall,

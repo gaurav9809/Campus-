@@ -372,6 +372,65 @@ test("24-hour Snaps enforce expiry window, view tracking, and member-only access
     })
   );
 
+  // Valid 24h video snap with thumbnail succeeds
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_video_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "VIDEO",
+      imageBase64: "THUMBNAIL_JPEG_BASE64",
+      videoBase64: "COMPACT_MP4_BASE64_DATA",
+      caption: "Hold snap video!",
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires24h,
+    })
+  );
+
+  // Reject video snap missing videoBase64
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_video_empty").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "VIDEO",
+      imageBase64: "THUMBNAIL_JPEG_BASE64",
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires24h,
+    })
+  );
+
+  // Reject oversized combined image + video snap payload (> 920 KB)
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_video_huge").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "VIDEO",
+      imageBase64: "A".repeat(100000),
+      videoBase64: "B".repeat(850000),
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires24h,
+    })
+  );
+
+  // Reject invalid mediaType
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("snaps").doc("snap_bad_type").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "GIF",
+      imageBase64: "SAMPLE_JPEG_BASE64_DATA",
+      viewedByUids: [],
+      createdAt: created,
+      updatedAt: created,
+      expiresAt: expires24h,
+    })
+  );
+
   // Outsider Eve cannot read snaps
   await assertFails(eveDb.collection("circles").doc(CIRCLE_ID).collection("snaps").get());
 });

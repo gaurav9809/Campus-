@@ -173,7 +173,11 @@ service cloud.firestore {
     function isValidSnap(data) {
       return data.authorId is string && data.authorId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
-             data.imageBase64 is string && data.imageBase64.size() >= 1 && data.imageBase64.size() <= 500000 &&
+             data.imageBase64 is string && data.imageBase64.size() >= 1 && data.imageBase64.size() <= 920000 &&
+             (!('mediaType' in data) || data.mediaType in ['IMAGE', 'VIDEO']) &&
+             (!('videoBase64' in data) || (data.videoBase64 is string && data.videoBase64.size() >= 1 && data.videoBase64.size() <= 920000)) &&
+             (!('videoBase64' in data) || (data.imageBase64.size() + data.videoBase64.size() <= 920000)) &&
+             (!('mediaType' in data) || data.mediaType != 'VIDEO' || ('videoBase64' in data && data.videoBase64 is string && data.videoBase64.size() >= 1)) &&
              (!('caption' in data) || (data.caption is string && data.caption.size() <= 180)) &&
              isValidStringList(data.viewedByUids, 50) &&
              isValidTimestamp(data.createdAt) &&
@@ -489,7 +493,7 @@ service cloud.firestore {
                          incoming().expiresAt > request.time &&
                          incoming().expiresAt <= request.time + duration.value(25, 'h') &&
                          incoming().keys().hasAll(['authorId', 'authorName', 'imageBase64', 'viewedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
-                         incoming().keys().hasOnly(['authorId', 'authorName', 'imageBase64', 'caption', 'viewedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'imageBase64', 'videoBase64', 'mediaType', 'caption', 'viewedByUids', 'createdAt', 'updatedAt', 'expiresAt']) &&
                          isValidSnap(incoming());
 
         allow update: if isValidId(snapId) &&

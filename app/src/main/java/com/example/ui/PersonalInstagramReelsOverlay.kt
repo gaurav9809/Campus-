@@ -85,20 +85,11 @@ internal const val SAFE_DARK_MODE_JS =
         "var m=document.createElement('meta');m.name='color-scheme';m.content='dark';" +
         "(document.head||de).appendChild(m);" +
         "}" +
-        "var pid='loopin-perf-style';" +
-        "if(!document.getElementById(pid)){" +
-        "var ps=document.createElement('style');ps.id=pid;" +
-        "ps.textContent='html,body{background:#000!important;-webkit-overflow-scrolling:touch;touch-action:pan-y;}'+" +
-        "'video{transform:translateZ(0);backface-visibility:hidden;}'+" +
-        "'*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}';" +
-        "(document.head||de).appendChild(ps);" +
-        "}" +
         "}catch(e){}"
 
 /**
  * Hides Instagram Web navigation chrome (top bar, bottom nav tablist, "Open app" promo banners)
- * so Loopin's own native Reels UI owns the screen while keeping the vertical video untouched.
- * Guarded against repeated DOM reflows so swiping Reels stays smooth.
+ * using minimal non-universal CSS so Chromium plays full-quality Reels smoothly with zero style thrash.
  */
 internal const val REELS_ONLY_CLEAN_JS =
     "try{" +
@@ -110,9 +101,7 @@ internal const val REELS_ONLY_CLEAN_JS =
         "s.textContent='" +
         "header[role=\"banner\"],nav[role=\"navigation\"],div[role=\"tablist\"]," +
         "a[href*=\"play.google.com\"],a[href*=\"itunes.apple.com\"]{display:none!important;}" +
-        "html,body{background:#000!important;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;}" +
-        "video{transform:translateZ(0);backface-visibility:hidden;}" +
-        "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}" +
+        "html,body{background:#000!important;overscroll-behavior-y:contain;}" +
         "';" +
         "(document.head||de).appendChild(s);" +
         "}" +
@@ -341,11 +330,6 @@ fun ReelsOnlyTopOverlay(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
-                )
-            )
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -353,55 +337,12 @@ fun ReelsOnlyTopOverlay(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
         ) {
-            Surface(
-                shape = RoundedCornerShape(50.dp),
-                color = Color.Black.copy(alpha = 0.56f),
-                modifier = Modifier.border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(50.dp),
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Only Reels",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                    Spacer(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(MaterialTheme.colorScheme.secondary, CircleShape)
-                    )
-                    Text(
-                        text = "Connected",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.82f),
-                    )
-                }
-            }
-
             Box {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.52f),
-                    modifier = Modifier.border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.16f),
-                        shape = CircleShape,
-                    ),
+                    color = Color.Black.copy(alpha = 0.44f),
                 ) {
                     IconButton(
                         onClick = { menuExpanded = true },

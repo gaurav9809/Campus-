@@ -250,6 +250,9 @@ class MainAppViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Success(emptyList()))
 
+    private val _snapsLoadedForCircleId = MutableStateFlow<String?>(null)
+    val snapsLoadedForCircleId: StateFlow<String?> = _snapsLoadedForCircleId.asStateFlow()
+
     val activeSnapsList: StateFlow<List<Snap>> = activeCircle
         .flatMapLatest { circle ->
             if (circle == null) flowOf(emptyList())
@@ -262,6 +265,7 @@ class MainAppViewModel(
                             repository.purgeExpiredSnaps(circle.id, expired.map { it.id })
                         }
                     }
+                    _snapsLoadedForCircleId.value = circle.id
                     active.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
@@ -659,7 +663,12 @@ class MainAppViewModel(
         _activeSnapGroupAuthorId.value = authorId
     }
 
-    fun createSnap(imageBase64: String, caption: String?) {
+    fun createSnap(
+        imageBase64: String,
+        caption: String?,
+        mediaType: String = "IMAGE",
+        videoBase64: String? = null,
+    ) {
         val circle = activeCircle.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
@@ -668,10 +677,13 @@ class MainAppViewModel(
                 imageBase64 = imageBase64,
                 caption = caption,
                 authorNameOverride = effectiveDisplayName.value,
+                mediaType = mediaType,
+                videoBase64 = videoBase64,
             )
             _isBusy.value = false
             res.onSuccess {
-                _events.tryEmit("Snap posted! It will auto-delete after 24 hours.")
+                val label = if (mediaType == "VIDEO") "Video Snap" else "Snap"
+                _events.tryEmit("$label sent! Auto-deletes after 24 hours.")
             }.onFailure { err ->
                 _events.tryEmit(friendlyFirestoreMessage(err))
             }

@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.LoopinNotificationManager
 import com.example.core.ThemePreferences
 import com.example.ui.AuthScreen
 import com.example.ui.MainAppHost
@@ -58,6 +59,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val pendingSharedText = MutableStateFlow<String?>(null)
+    private val pendingOpenTab = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
             val selectedTheme by ThemePreferences.observeTheme(this)
                 .collectAsStateWithLifecycle(initialValue = AppThemeOption.AURORA)
             val sharedText by pendingSharedText.collectAsStateWithLifecycle()
+            val openTabTarget by pendingOpenTab.collectAsStateWithLifecycle()
             var pauseAmbientEffects by remember { mutableStateOf(false) }
             CampusCircleTheme(themeOption = selectedTheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -86,6 +89,8 @@ class MainActivity : ComponentActivity() {
                         },
                         sharedText = sharedText,
                         onConsumeSharedText = { pendingSharedText.value = null },
+                        openTabTarget = openTabTarget,
+                        onConsumeOpenTabTarget = { pendingOpenTab.value = null },
                         onReelsActiveChanged = { pauseAmbientEffects = it },
                     )
                     if (selectedTheme == AppThemeOption.WINTER && !pauseAmbientEffects) {
@@ -103,6 +108,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
+        val targetTab = incoming?.getStringExtra(LoopinNotificationManager.EXTRA_OPEN_TAB)
+        if (!targetTab.isNullOrBlank()) {
+            pendingOpenTab.value = targetTab
+        }
         if (incoming?.action == Intent.ACTION_SEND && incoming.type?.startsWith("text/") == true) {
             val text = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!text.isNullOrEmpty()) {
@@ -138,6 +147,8 @@ private fun AppContent(
     onSelectTheme: (AppThemeOption) -> Unit,
     sharedText: String?,
     onConsumeSharedText: () -> Unit,
+    openTabTarget: String? = null,
+    onConsumeOpenTabTarget: () -> Unit = {},
     onReelsActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -202,6 +213,8 @@ private fun AppContent(
                 onSelectTheme = onSelectTheme,
                 sharedText = sharedText,
                 onConsumeSharedText = onConsumeSharedText,
+                openTabTarget = openTabTarget,
+                onConsumeOpenTabTarget = onConsumeOpenTabTarget,
                 onReelsActiveChanged = onReelsActiveChanged,
             )
         }

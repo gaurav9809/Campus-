@@ -492,9 +492,6 @@ fun PersonalInstagramBrowser(
                                     setSupportZoom(false)
                                     loadWithOverviewMode = true
                                     useWideViewPort = true
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                        offscreenPreRaster = true
-                                    }
                                     userAgentString = buildMobileChromeUserAgent(userAgentString)
                                     // Native dark mode is handled via color-scheme: dark (avoid FORCE_DARK_ON per-frame shader lag).
                                 }
@@ -727,39 +724,6 @@ fun PersonalInstagramBrowser(
                     onShareReel = latestShareAction,
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
-
-                // Subtle bottom frosted app-UI label
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
-                            )
-                        )
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(start = 14.dp, end = 72.dp, bottom = 14.dp, top = 20.dp)
-                        .align(Alignment.BottomStart),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50.dp),
-                        color = Color.Black.copy(alpha = 0.52f),
-                        modifier = Modifier.border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50.dp),
-                        ),
-                    ) {
-                        Text(
-                            text = if (detectedReel != null) "Reel ready · Tap share" else "Only Reels · Your Instagram",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.9f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
             }
 
             // Visible loading indicator so the page never looks like a dead black screen
