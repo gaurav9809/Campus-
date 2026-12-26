@@ -70,9 +70,8 @@ import com.example.data.InstagramReelClient
 import com.example.data.SharedReel
 
 /**
- * Makes Instagram's /embed/ Reel fill the entire Circle Reels viewport edge-to-edge on pure black,
- * hiding Instagram Like/Comment/Share/caption chrome without hiding .EmbeddedMedia containers or
- * breaking lazy <video> hydration.
+ * Styles Instagram's /embed/ Reel cleanly on a pure black background while keeping
+ * Instagram's native Like, Comment, and Share options visible and autoplaying the video.
  */
 internal const val FULLSCREEN_EMBED_REEL_JS =
     "(function(){try{" +
@@ -82,41 +81,10 @@ internal const val FULLSCREEN_EMBED_REEL_JS =
         "var s=document.getElementById(id);" +
         "if(!s){s=document.createElement('style');s.id=id;(document.head||de).appendChild(s);}" +
         "s.textContent='" +
-        "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important;}" +
-        ".Header,.Footer,.HoverCard,.Caption,.CaptionUsername,.CaptionComments,.SocialProof,.Feedback," +
-        ".PrimaryCTA,.SecondaryCTA,.WatchOnInstagram,.ViewMoreOnInstagram,.EmbedSidecar>.SidecarPagination," +
-        "header,footer,nav,[role=\"banner\"],[data-testid=\"post-comment-root\"]{display:none!important;}" +
-        ".Embed,.EmbedFrame,.EmbedMedia,.EmbeddedMedia,.EmbeddedMediaFrame,.EmbedVideoWrapper{" +
-        "background:#000!important;border:0!important;box-shadow:none!important;margin:0!important;padding:0!important;" +
-        "width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;display:block!important;}" +
-        "iframe{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;border:0!important;background:#000!important;}" +
-        "img.EmbeddedMediaImage{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
-        "max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;" +
-        "object-fit:contain!important;object-position:center center!important;background:#000!important;z-index:2147483640!important;}" +
-        "video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
-        "max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;" +
-        "object-fit:contain!important;object-position:center center!important;background:#000!important;" +
-        "z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;}" +
+        "html,body{margin:0!important;padding:0!important;width:100%!important;min-height:100vh!important;background:#000!important;}" +
+        "body{display:flex!important;align-items:center!important;justify-content:center!important;}" +
+        ".Embed,.EmbedFrame{background:#000!important;border:0!important;box-shadow:none!important;width:100%!important;max-width:100vw!important;margin:0 auto!important;}" +
         "';" +
-        "var chromeRe=/^(like|unlike|comment|share|send|save|more options|watch on instagram|view more on instagram|view profile|log in|sign up|open instagram|open app|audio|mute|unmute)$/i;" +
-        "var scrubChrome=function(){" +
-        "var els=document.querySelectorAll('a,button,[role=\"button\"]');" +
-        "for(var i=0;i<els.length;i++){" +
-        "var el=els[i];" +
-        "if(el.classList.contains('EmbeddedMedia')||el.classList.contains('EmbedMedia')||el.classList.contains('EmbedVideoPlayButton'))continue;" +
-        "if(el.querySelector('video,img,.EmbeddedMediaImage,.EmbedVideoPlayButton,.PlaySprite,.SpritePlay'))continue;" +
-        "var lbl=(el.getAttribute('aria-label')||el.textContent||'').trim();" +
-        "if(/play/i.test(lbl))continue;" +
-        "if(chromeRe.test(lbl)){el.style.setProperty('display','none','important');}" +
-        "}" +
-        "};" +
-        "var hidePosterIfReady=function(v){" +
-        "if(!v)return;" +
-        "if(v.readyState>=2||!v.paused||v.currentTime>0){" +
-        "var imgs=document.querySelectorAll('img.EmbeddedMediaImage,.EmbedVideoPlayButton,.PlaySprite,.SpritePlay');" +
-        "for(var k=0;k<imgs.length;k++){imgs[k].style.setProperty('display','none','important');}" +
-        "}" +
-        "};" +
         "var tryPlayVideo=function(v){" +
         "if(!v||v.dataset.loopinUserPaused==='1')return;" +
         "var p=v.play();" +
@@ -125,38 +93,22 @@ internal const val FULLSCREEN_EMBED_REEL_JS =
         "});}" +
         "};" +
         "var alignNow=function(){" +
-        "window.scrollTo(0,0);" +
-        "scrubChrome();" +
         "var vs=document.querySelectorAll('video');" +
         "if(vs.length===0){" +
-        "var plays=document.querySelectorAll('a.EmbedVideoPlayButton,.EmbedVideoPlayButton,[aria-label*=\"Play\" i],.PlaySprite,.SpritePlay,a.EmbeddedMedia');" +
+        "var plays=document.querySelectorAll('a.EmbedVideoPlayButton,.EmbedVideoPlayButton,[aria-label*=\"Play\" i],.PlaySprite,.SpritePlay');" +
         "for(var j=0;j<plays.length;j++){" +
         "var pb=plays[j];" +
-        "if(pb.tagName==='A'&&pb.classList.contains('EmbeddedMedia')&&!pb.dataset.loopinClickBound){" +
-        "pb.dataset.loopinClickBound='1';" +
-        "pb.addEventListener('click',function(ev){ev.preventDefault();});" +
-        "}" +
         "if(!pb.dataset.loopinTriggered){pb.dataset.loopinTriggered='1';try{pb.click();}catch(err){}}" +
         "}" +
         "}" +
         "for(var i=0;i<vs.length;i++){" +
         "var v=vs[i];" +
-        "v.playsInline=true;v.loop=true;v.controls=false;" +
+        "v.playsInline=true;v.loop=true;" +
         "if(!v.dataset.loopinBound){" +
         "v.dataset.loopinBound='1';" +
-        "v.addEventListener('playing',function(){hidePosterIfReady(this);});" +
-        "v.addEventListener('timeupdate',function(){hidePosterIfReady(this);});" +
         "v.addEventListener('loadedmetadata',function(){tryPlayVideo(this);});" +
-        "v.addEventListener('loadeddata',function(){hidePosterIfReady(this);tryPlayVideo(this);});" +
-        "v.addEventListener('canplay',function(){hidePosterIfReady(this);tryPlayVideo(this);});" +
-        "v.addEventListener('click',function(ev){" +
-        "ev.stopPropagation();" +
-        "if(this.muted){this.muted=false;}" +
-        "if(this.paused){this.dataset.loopinUserPaused='';tryPlayVideo(this);}" +
-        "else{this.dataset.loopinUserPaused='1';this.pause();}" +
-        "});" +
+        "v.addEventListener('canplay',function(){tryPlayVideo(this);});" +
         "}" +
-        "hidePosterIfReady(v);" +
         "if(v.paused){tryPlayVideo(v);}" +
         "}" +
         "};" +
@@ -164,21 +116,19 @@ internal const val FULLSCREEN_EMBED_REEL_JS =
         "setTimeout(alignNow,350);" +
         "setTimeout(alignNow,1000);" +
         "setTimeout(alignNow,2200);" +
-        "setTimeout(alignNow,4000);" +
         "if(!window.__loopinObserver&&document.body&&window.MutationObserver){" +
         "var t=null;" +
         "window.__loopinObserver=new MutationObserver(function(){" +
-        "if(t)return;t=setTimeout(function(){t=null;alignNow();},180);" +
+        "if(t)return;t=setTimeout(function(){t=null;alignNow();},200);" +
         "});" +
         "window.__loopinObserver.observe(document.body,{childList:true,subtree:true});" +
         "}" +
-        "if(!window.__loopinAlignBound){window.__loopinAlignBound=true;window.addEventListener('resize',alignNow,{passive:true});}" +
         "}catch(e){}})()"
 
 /**
  * Cleans Instagram's canonical mobile Reel page (/reel/<shortcode>/) when /embed/ blocks playback:
- * strips navigation chrome, Instagram Like/Comment/Share buttons, and upsell banners while keeping
- * the <video> fullscreen and autoplaying inside Circle Reels.
+ * keeps Instagram's Like, Comment, and Share controls intact while hiding top/bottom site nav bars
+ * and autoplaying the Reel on a dark background.
  */
 internal const val FULLSCREEN_CANONICAL_REEL_JS =
     "(function(){try{" +
@@ -188,19 +138,13 @@ internal const val FULLSCREEN_CANONICAL_REEL_JS =
         "var s=document.getElementById(id);" +
         "if(!s){s=document.createElement('style');s.id=id;(document.head||de).appendChild(s);}" +
         "s.textContent='" +
-        "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important;}" +
+        "html,body{margin:0!important;padding:0!important;background:#000!important;}" +
         "header[role=\"banner\"],nav[role=\"navigation\"],div[role=\"tablist\"]," +
         "a[href*=\"play.google.com\"],a[href*=\"itunes.apple.com\"],a[href*=\"onelink.me\"]{display:none!important;}" +
-        "video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
-        "max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;" +
-        "object-fit:contain!important;object-position:center center!important;background:#000!important;" +
-        "z-index:2147483640!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;}" +
         "';" +
-        "var actionRe=/^(like|unlike|comment|share|send|save|more|more options|open app|use the instagram app|get the app|audio is muted|toggle audio)$/i;" +
         "var cleanDom=function(){" +
         "var vids=document.querySelectorAll('video');" +
-        "var hasVid=vids.length>0;" +
-        "if(hasVid){" +
+        "if(vids.length>0){" +
         "var dismissers=document.querySelectorAll('[role=\"dialog\"] button[aria-label=\"Close\"],[role=\"dialog\"] [aria-label=\"Close\"],[role=\"dialog\"] button,[role=\"dialog\"] [role=\"button\"]');" +
         "for(var d=0;d<dismissers.length;d++){" +
         "var b=dismissers[d];" +
@@ -208,19 +152,9 @@ internal const val FULLSCREEN_CANONICAL_REEL_JS =
         "if(/^(close|not now|dismiss)$/i.test(bt)&&!b.dataset.loopinClosed){b.dataset.loopinClosed='1';try{b.click();}catch(e){}}" +
         "}" +
         "}" +
-        "var btns=document.querySelectorAll('button,[role=\"button\"],a,svg[aria-label]');" +
-        "for(var i=0;i<btns.length;i++){" +
-        "var el=btns[i];" +
-        "if(el.querySelector('video'))continue;" +
-        "var lbl=(el.getAttribute('aria-label')||el.textContent||'').trim();" +
-        "if(actionRe.test(lbl)){" +
-        "var target=el.closest('button,[role=\"button\"],a')||el;" +
-        "if(target&&!target.querySelector('video')){target.style.setProperty('display','none','important');}" +
-        "}" +
-        "}" +
         "for(var j=0;j<vids.length;j++){" +
         "var v=vids[j];" +
-        "v.playsInline=true;v.loop=true;v.controls=false;" +
+        "v.playsInline=true;v.loop=true;" +
         "if(!v.dataset.loopinBound){" +
         "v.dataset.loopinBound='1';" +
         "var playSafe=function(vid){" +
@@ -230,12 +164,6 @@ internal const val FULLSCREEN_CANONICAL_REEL_JS =
         "};" +
         "v.addEventListener('loadedmetadata',function(){playSafe(this);});" +
         "v.addEventListener('canplay',function(){playSafe(this);});" +
-        "v.addEventListener('click',function(ev){" +
-        "ev.stopPropagation();" +
-        "if(this.muted){this.muted=false;}" +
-        "if(this.paused){this.dataset.loopinUserPaused='';playSafe(this);}" +
-        "else{this.dataset.loopinUserPaused='1';this.pause();}" +
-        "});" +
         "}" +
         "if(v.paused&&v.dataset.loopinUserPaused!=='1'){" +
         "var pr=v.play();if(pr&&pr.catch){pr.catch(function(){if(!v.muted){v.muted=true;var pm=v.play();if(pm&&pm.catch)pm.catch(function(){});}});}" +
