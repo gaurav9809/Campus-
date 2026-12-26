@@ -120,6 +120,8 @@ data class EncryptedMessage(
     val iv: String = "",
     val messageType: String = MessageType.TEXT.name,
     val encryptionVersion: Long = 1L,
+    val deleted: Boolean = false,
+    val deletedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
 ) {
     val parsedType: MessageType get() = MessageType.fromRaw(messageType)
@@ -133,6 +135,7 @@ data class DecryptedMessageItem(
     val messageType: MessageType,
     val createdAt: Timestamp?,
     val decryptedSuccessfully: Boolean,
+    val isDeleted: Boolean = false,
 )
 
 @Keep
@@ -243,4 +246,16 @@ data class SnapAuthorGroup(
     val authorName: String,
     val snaps: List<Snap>,
     val hasUnseen: Boolean,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateConfig(
+    @DocumentId val id: String = "",
+    val latestVersionCode: Long = 1L,
+    val latestVersionName: String = "1.0",
+    val apkUrl: String? = null,
+    val releaseNotes: String? = null,
+    val githubRepo: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
 )

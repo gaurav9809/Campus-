@@ -72,7 +72,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import com.example.R
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateInfo
 import com.example.core.LoopinNotificationManager
 import com.example.core.NotificationPreferences
 import com.example.core.NotificationSettings
@@ -159,6 +165,9 @@ fun MainAppHost(
     val effectiveDisplayName by vm.effectiveDisplayName.collectAsStateWithLifecycle()
     val effectiveAvatarBase64 by vm.effectiveAvatarBase64.collectAsStateWithLifecycle()
     val effectiveBio by vm.effectiveBio.collectAsStateWithLifecycle()
+    val appUpdateConfig by vm.appUpdateConfig.collectAsStateWithLifecycle()
+    val availableUpdate by vm.availableUpdate.collectAsStateWithLifecycle()
+    val showUpdateDialog by vm.showUpdateDialog.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
     val membersById = remember(membersState) {
@@ -198,6 +207,10 @@ fun MainAppHost(
 
     LaunchedEffect(notificationSettings.soundVersion) {
         LoopinNotificationManager.ensureChannel(context, notificationSettings)
+    }
+
+    LaunchedEffect(appUpdateConfig) {
+        vm.checkForAppUpdates(userInitiated = false)
     }
 
     LaunchedEffect(openTabTarget) {
@@ -279,7 +292,7 @@ fun MainAppHost(
         val newMsgs = list.filter { it.id !in seenChatIds }
         list.forEach { seenChatIds.add(it.id) }
         newMsgs
-            .filter { it.senderId != currentUserId }
+            .filter { it.senderId != currentUserId && !it.isDeleted }
             .forEach { msg ->
                 val sender = membersById[msg.senderId]
                 LoopinNotificationManager.showChatNotification(
@@ -655,6 +668,8 @@ fun MainAppHost(
                                     onRotateCode = { vm.rotateInviteCode() },
                                     onToggleInviteActive = { vm.toggleInviteActive(it) },
                                     notificationSoundLabel = notificationSettings.soundLabel,
+                                    availableUpdate = availableUpdate,
+                                    onCheckForUpdates = { vm.checkForAppUpdates(userInitiated = true) },
                                     onOpenNotificationSettings = { showNotificationSettingsSheet = true },
                                     onOpenThemePicker = { showThemePickerSheet = true },
                                     onOpenCircleSwitcher = { vm.openCircleSwitcher(true) },
@@ -758,6 +773,7 @@ fun MainAppHost(
             inviteActive = inviteCodeDoc?.active ?: true,
             members = (membersState as? UiState.Success)?.data.orEmpty(),
             reels = (reelsState as? UiState.Success)?.data.orEmpty(),
+            appUpdateConfig = appUpdateConfig,
             isBusy = isBusy,
             onDismiss = { showAdminPanelSheet = false },
             onToggleCircleReels = { vm.setCircleReelsEnabled(it) },
@@ -776,8 +792,75 @@ fun MainAppHost(
                 showAdminPanelSheet = false
                 vm.openCircleSwitcher(true)
             },
+            onSaveUpdateConfig = { code, name, url, notes, repo ->
+                vm.saveAppUpdateConfig(code, name, url, notes, repo)
+            },
         )
     }
+
+    if (showUpdateDialog && availableUpdate != null) {
+        val update = availableUpdate!!
+        AppUpdateDialog(
+            update = update,
+            onDismiss = { vm.dismissUpdateDialog() },
+            onUpdateNow = {
+                vm.dismissUpdateDialog()
+                val opened = AppUpdateChecker.openDownloadUrl(context, update.downloadUrl)
+                if (!opened) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Couldn't open update download link.")
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AppUpdateDialog(
+    update: AppUpdateInfo,
+    onDismiss: () -> Unit,
+    onUpdateNow: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        title = { Text("Update Available · v${update.versionName}") },
+        text = {
+            Column {
+                Text(
+                    text = "A new version of Loopin is ready (${update.sourceLabel}). Tap Update Now to download and install.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (update.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = "\n${update.releaseNotes}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onUpdateNow,
+                modifier = Modifier.testTag("in_app_update_now_button"),
+            ) {
+                Text("Update Now", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Later")
+            }
+        },
+    )
 }
 
 @Composable

@@ -659,12 +659,21 @@ class CircleRepository(
         val path = "circles/$circleId/messages/$messageId"
         return try {
             requireUserId()
-            db.collection("circles").document(circleId).collection("messages").document(messageId).delete().await()
+            db.collection("circles").document(circleId).collection("messages").document(messageId)
+                .update(
+                    mapOf(
+                        "deleted" to true,
+                        "ciphertext" to "DELETED",
+                        "iv" to "00000000",
+                        "messageType" to MessageType.TEXT.name,
+                        "deletedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1145,6 +1154,66 @@ class CircleRepository(
             batch.commit().await()
         } catch (_: Exception) {
             // Best-effort opportunistic purge; expired snaps are already hidden in UI.
+        }
+    }
+
+    // ---- In-App Update Config ----
+
+    fun observeAppUpdateConfig(currentUserId: String): Flow<AppUpdateConfig?> = flow {
+        val path = "appConfig/update"
+        emitAll(
+            db.collection("appConfig").document("update")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AppUpdateConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(OperationType.GET, path, currentUserId)
+        )
+    }
+
+    suspend fun saveAppUpdateConfig(
+        latestVersionCode: Int,
+        latestVersionName: String,
+        apkUrl: String?,
+        releaseNotes: String?,
+        githubRepo: String?,
+    ): Result<Unit> {
+        val path = "appConfig/update"
+        return try {
+            requireUserId()
+            val cleanName = latestVersionName.trim().take(40)
+            require(latestVersionCode in 1..100000) { "Version code must be between 1 and 100000." }
+            require(cleanName.isNotEmpty()) { "Version name is required." }
+
+            val cleanUrl = apkUrl?.trim()?.take(500)?.ifBlank { null }
+            if (cleanUrl != null) {
+                require(cleanUrl.startsWith("https://")) { "Update link must start with https://" }
+            }
+            val cleanRepo = githubRepo?.trim()?.take(120)?.ifBlank { null }
+            if (cleanRepo != null) {
+                require(cleanRepo.matches(Regex("^[a-zA-Z0-9_.\\-]+/[a-zA-Z0-9_.\\-]+$"))) {
+                    "GitHub repo must look like owner/repo"
+                }
+            }
+            val cleanNotes = releaseNotes?.trim()?.take(1000)?.ifBlank { null }
+
+            val payload = mapOf(
+                "latestVersionCode" to latestVersionCode.toLong(),
+                "latestVersionName" to cleanName,
+                "apkUrl" to cleanUrl,
+                "releaseNotes" to cleanNotes,
+                "githubRepo" to cleanRepo,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            db.collection("appConfig").document("update").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
         }
     }
 

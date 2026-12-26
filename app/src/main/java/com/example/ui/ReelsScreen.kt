@@ -153,6 +153,7 @@ fun ReelsScreen(
     val accessAllowed = isAdmin || (circle.reelsEnabled && canWatchReels)
     var tabMode by remember { mutableStateOf(ReelsTabMode.CIRCLE_REELS) }
     var isBrowserImmersive by remember { mutableStateOf(false) }
+    var reelToDelete by remember { mutableStateOf<SharedReel?>(null) }
     val hasCircleReels = (reelsState as? UiState.Success)?.data?.isNotEmpty() == true
     val isCircleReelsFullScreen = tabMode == ReelsTabMode.CIRCLE_REELS && hasCircleReels
 
@@ -325,12 +326,15 @@ fun ReelsScreen(
                 ) { page ->
                     val reel = reels[page]
                     val isActivePage = pagerState.currentPage == page
+                    val canDeleteReel = reel.sharedByUid == currentUserId || circle.adminUid == currentUserId
                     ReelFeedPage(
                         reel = reel,
                         isActivePage = isActivePage,
                         currentUserId = currentUserId,
+                        canDelete = canDeleteReel,
                         onLike = { onToggleLike(reel.id) },
                         onComment = { onOpenComments(reel) },
+                        onDelete = { reelToDelete = reel },
                     )
                 }
             }
@@ -365,6 +369,36 @@ fun ReelsScreen(
             onDismiss = { onOpenComments(null) },
             onAddComment = { text -> onAddComment(selectedReelForComments.id, text) },
             onDeleteComment = { commentId -> onDeleteComment(selectedReelForComments.id, commentId) },
+        )
+    }
+
+    if (reelToDelete != null) {
+        val target = reelToDelete!!
+        AlertDialog(
+            onDismissRequest = { reelToDelete = null },
+            icon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+            title = { Text("Unsend this Reel?") },
+            text = { Text("This removes the Reel from Circle Reels for everyone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteReel(target.id)
+                        reelToDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_unsend_reel_button"),
+                ) {
+                    Text(
+                        text = "Unsend",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reelToDelete = null }) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 }
@@ -512,8 +546,10 @@ private fun ReelFeedPage(
     reel: SharedReel,
     isActivePage: Boolean,
     currentUserId: String,
+    canDelete: Boolean,
     onLike: () -> Unit,
     onComment: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val likedByMe = currentUserId in reel.likedByUids
 
@@ -558,7 +594,7 @@ private fun ReelFeedPage(
             }
         }
 
-        // Minimal action rail: only Like and Comment
+        // Minimal action rail: Like, Comment, and Unsend (for sender/admin)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -583,6 +619,16 @@ private fun ReelFeedPage(
                 onClick = onComment,
                 testTag = "comment_reel_${reel.id}",
             )
+            if (canDelete) {
+                ReelRailButton(
+                    icon = Icons.Filled.DeleteOutline,
+                    label = "Unsend",
+                    contentDescription = "Unsend reel",
+                    tint = Color.White,
+                    onClick = onDelete,
+                    testTag = "delete_reel_${reel.id}",
+                )
+            }
         }
     }
 }

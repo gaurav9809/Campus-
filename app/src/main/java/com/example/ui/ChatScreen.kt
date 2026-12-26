@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Lock
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -300,7 +302,7 @@ fun ChatScreen(
                                     displaySenderName = resolvedName,
                                     senderAvatarBase64 = resolvedAvatar,
                                     isMine = isMine,
-                                    canDelete = isMine || isAdmin,
+                                    canDelete = !msg.isDeleted && (isMine || isAdmin),
                                     gifImageLoader = gifImageLoader,
                                     activeVoiceMessageId = activeVoiceMessageId,
                                     onRequestPlayVoice = { activeVoiceMessageId = it },
@@ -466,7 +468,7 @@ fun ChatScreen(
             onDismissRequest = { messageToDelete = null },
             icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
             title = { Text("Delete message?") },
-            text = { Text("This removes the encrypted message for everyone in the circle.") },
+            text = { Text("This will replace the message with \"This message was deleted\" for everyone in the circle.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -667,7 +669,45 @@ private fun MessageBubble(
                     bottom = 2.dp,
                 ),
             )
-            if (message.decryptedSuccessfully && voicePayload != null) {
+            if (message.isDeleted) {
+                Surface(
+                    shape = bubbleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                            shape = bubbleShape,
+                        )
+                        .testTag("deleted_message_${message.id}"),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Block,
+                                contentDescription = "Deleted message",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "This message was deleted",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = formatClockTime(message.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                }
+            } else if (message.decryptedSuccessfully && voicePayload != null) {
                 VoiceNoteBubble(
                     messageId = message.id,
                     voiceNote = voicePayload,

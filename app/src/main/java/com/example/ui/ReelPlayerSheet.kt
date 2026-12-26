@@ -71,46 +71,106 @@ import com.example.data.SharedReel
 
 /**
  * Makes Instagram's /embed/ Reel fill the entire Circle Reels viewport edge-to-edge on pure black,
- * stripping heavy backdrop blurs and white embed borders so Circle Reels feel native and smooth.
+ * hiding Instagram Like/Comment/Share/caption chrome without breaking WebView video compositing
+ * or lazy <video> hydration on older Reels.
  */
 internal const val FULLSCREEN_EMBED_REEL_JS =
-    "try{" +
+    "(function(){try{" +
         "var de=document.documentElement;" +
-        "if(de.style.colorScheme!=='dark'){de.style.colorScheme='dark';}" +
+        "if(de&&de.style.colorScheme!=='dark'){de.style.colorScheme='dark';}" +
         "var id='loopin-embed-full-style';" +
         "var s=document.getElementById(id);" +
         "if(!s){s=document.createElement('style');s.id=id;(document.head||de).appendChild(s);}" +
         "s.textContent='" +
-        "*{box-sizing:border-box!important;}" +
-        "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important;transform:none!important;}" +
-        "body *{visibility:hidden!important;pointer-events:none!important;transform:none!important;filter:none!important;perspective:none!important;box-shadow:none!important;border:0!important;background:transparent!important;}" +
-        "iframe{visibility:visible!important;pointer-events:auto!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;background:#000!important;z-index:2147483640!important;}" +
-        "img.EmbeddedMediaImage{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;object-fit:contain!important;object-position:center center!important;background:#000!important;z-index:2147483642!important;}" +
-        "video{visibility:visible!important;pointer-events:auto!important;position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;object-fit:contain!important;object-position:center center!important;background:transparent!important;z-index:2147483647!important;opacity:1!important;}" +
+        "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important;}" +
+        ".Header,.Footer,.HoverCard,.Caption,.CaptionUsername,.CaptionComments,.SocialProof,.Feedback," +
+        ".PrimaryCTA,.SecondaryCTA,.WatchOnInstagram,.ViewMoreOnInstagram,.EmbedSidecar>.SidecarPagination," +
+        "header,footer,nav,[role=\"banner\"],[data-testid=\"post-comment-root\"]{display:none!important;}" +
+        ".Embed,.EmbedFrame,.EmbedMedia,.EmbeddedMedia,.EmbeddedMediaFrame,.EmbedVideoWrapper{" +
+        "background:#000!important;border:0!important;box-shadow:none!important;margin:0!important;padding:0!important;" +
+        "width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;}" +
+        "iframe{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;border:0!important;background:#000!important;}" +
+        "img.EmbeddedMediaImage{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
+        "max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;" +
+        "object-fit:contain!important;object-position:center center!important;background:#000!important;z-index:2147483640!important;}" +
+        "video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
+        "max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;" +
+        "object-fit:contain!important;object-position:center center!important;background:#000!important;" +
+        "z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;}" +
         "';" +
+        "var chromeRe=/^(like|unlike|comment|share|send|save|more options|watch on instagram|view profile|log in|sign up|open instagram|open app|audio|mute|unmute)$/i;" +
+        "var scrubChrome=function(){" +
+        "var els=document.querySelectorAll('a,button,[role=\"button\"],svg');" +
+        "for(var i=0;i<els.length;i++){" +
+        "var el=els[i];" +
+        "var lbl=(el.getAttribute('aria-label')||el.textContent||'').trim();" +
+        "var href=(el.getAttribute('href')||'').toLowerCase();" +
+        "var isPlay=/play/i.test(lbl)||el.classList.contains('EmbedVideoPlayButton');" +
+        "if(isPlay)continue;" +
+        "if(chromeRe.test(lbl)||(el.tagName==='A'&&href.indexOf('instagram.com')!==-1&&!el.querySelector('video'))){" +
+        "var target=el.closest('a,button,[role=\"button\"]')||el;" +
+        "if(!target.querySelector('video')){target.style.setProperty('display','none','important');}" +
+        "}" +
+        "}" +
+        "};" +
+        "var hidePosterIfReady=function(v){" +
+        "if(!v)return;" +
+        "if(v.readyState>=2||!v.paused){" +
+        "var imgs=document.querySelectorAll('img.EmbeddedMediaImage');" +
+        "for(var k=0;k<imgs.length;k++){imgs[k].style.setProperty('display','none','important');}" +
+        "}" +
+        "};" +
+        "var tryPlayVideo=function(v){" +
+        "if(!v||v.dataset.loopinUserPaused==='1')return;" +
+        "var p=v.play();" +
+        "if(p&&p.catch){p.catch(function(){" +
+        "if(!v.muted){v.muted=true;var pm=v.play();if(pm&&pm.catch)pm.catch(function(){});}" +
+        "});}" +
+        "};" +
         "var alignNow=function(){" +
         "window.scrollTo(0,0);" +
+        "scrubChrome();" +
         "var vs=document.querySelectorAll('video');" +
+        "if(vs.length===0){" +
+        "var plays=document.querySelectorAll('a.EmbedVideoPlayButton,.EmbedVideoPlayButton,[aria-label*=\"Play\" i],.PlaySprite,.SpritePlay');" +
+        "for(var j=0;j<plays.length;j++){" +
+        "var pb=plays[j];" +
+        "if(!pb.dataset.loopinTriggered){pb.dataset.loopinTriggered='1';pb.click();}" +
+        "}" +
+        "}" +
         "for(var i=0;i<vs.length;i++){" +
         "var v=vs[i];" +
-        "v.playsInline=true;v.loop=true;" +
+        "v.playsInline=true;v.loop=true;v.controls=false;" +
         "if(!v.dataset.loopinBound){" +
         "v.dataset.loopinBound='1';" +
+        "v.addEventListener('playing',function(){hidePosterIfReady(this);});" +
+        "v.addEventListener('loadeddata',function(){hidePosterIfReady(this);});" +
+        "v.addEventListener('canplay',function(){hidePosterIfReady(this);tryPlayVideo(this);});" +
         "v.addEventListener('click',function(ev){" +
         "ev.stopPropagation();" +
-        "if(this.paused){this.dataset.loopinUserPaused='';var p=this.play();if(p&&p.catch)p.catch(function(){});}" +
+        "if(this.muted){this.muted=false;}" +
+        "if(this.paused){this.dataset.loopinUserPaused='';tryPlayVideo(this);}" +
         "else{this.dataset.loopinUserPaused='1';this.pause();}" +
         "});" +
         "}" +
-        "if(v.paused&&!v.dataset.loopinUserPaused){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}" +
+        "hidePosterIfReady(v);" +
+        "if(v.paused){tryPlayVideo(v);}" +
         "}" +
         "};" +
         "alignNow();" +
-        "setTimeout(alignNow,300);" +
-        "setTimeout(alignNow,900);" +
-        "setTimeout(alignNow,1800);" +
+        "setTimeout(alignNow,350);" +
+        "setTimeout(alignNow,1000);" +
+        "setTimeout(alignNow,2200);" +
+        "setTimeout(alignNow,4000);" +
+        "if(!window.__loopinObserver&&document.body&&window.MutationObserver){" +
+        "var t=null;" +
+        "window.__loopinObserver=new MutationObserver(function(){" +
+        "if(t)return;t=setTimeout(function(){t=null;alignNow();},180);" +
+        "});" +
+        "window.__loopinObserver.observe(document.body,{childList:true,subtree:true});" +
+        "}" +
         "if(!window.__loopinAlignBound){window.__loopinAlignBound=true;window.addEventListener('resize',alignNow,{passive:true});}" +
-        "}catch(e){}"
+        "}catch(e){}})()"
 
 /**
  * Sets FLAG_SECURE on the hosting Activity (and Dialog window if inside one) while composed,
@@ -148,7 +208,9 @@ fun ReelWindowProtectionEffect() {
 fun ViewOnlyReelWebView(
     reelUrl: String,
     modifier: Modifier = Modifier,
+    onOpenFallback: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val parsed = remember(reelUrl) { InstagramReelClient.parseAndValidateReelUrl(reelUrl) }
     val embedUrl = remember(parsed) {
         parsed?.let { InstagramReelClient.buildSafeEmbedUrl(it) }
@@ -156,8 +218,26 @@ fun ViewOnlyReelWebView(
     var isPageLoading by remember(embedUrl) { mutableStateOf(true) }
     var hasCommittedVisible by remember(embedUrl) { mutableStateOf(false) }
     var pageError by remember(embedUrl) { mutableStateOf<String?>(null) }
+    var embedVideoMissing by remember(embedUrl) { mutableStateOf(false) }
     var reloadKey by remember(embedUrl) { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    // Check after embed loads whether a <video> actually hydrated; older restricted Reels
+    // sometimes block third-party embeds and render only a static card without <video>.
+    androidx.compose.runtime.LaunchedEffect(embedUrl, reloadKey, isPageLoading) {
+        if (isPageLoading || pageError != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(4500L)
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript(
+            "(function(){var v=document.querySelector('video');if(!v)return 'none';return (v.readyState>=1||!!v.currentSrc||!!v.src)?'ok':'empty';})()"
+        ) { raw ->
+            val state = raw?.trim()?.trim('"').orEmpty()
+            if (state != "ok") {
+                wv.evaluateJavascript(FULLSCREEN_EMBED_REEL_JS, null)
+                embedVideoMissing = true
+            }
+        }
+    }
 
     DisposableEffect(embedUrl, reloadKey) {
         onDispose {
@@ -198,6 +278,8 @@ fun ViewOnlyReelWebView(
                         isHapticFeedbackEnabled = false
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = false
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         setOnLongClickListener { true }
                         setDownloadListener { _, _, _, _, _ ->
                             // View-only mode: downloads are intentionally disabled.
@@ -205,6 +287,7 @@ fun ViewOnlyReelWebView(
                         settings.apply {
                             javaScriptEnabled = true // Needed for Instagram's public embed player
                             domStorageEnabled = true
+                            databaseEnabled = true
                             cacheMode = WebSettings.LOAD_DEFAULT
                             mediaPlaybackRequiresUserGesture = false
                             allowFileAccess = false
@@ -224,12 +307,17 @@ fun ViewOnlyReelWebView(
                                 view: WebView?,
                                 request: WebResourceRequest?,
                             ): Boolean {
-                                // Never leave the app or navigate off Instagram's HTTPS embed hosts.
-                                val target = request?.url?.toString()
+                                val target = request?.url?.toString() ?: return true
+                                val lower = target.lowercase()
+                                if (request.isForMainFrame == false &&
+                                    (lower.startsWith("about:") || lower.startsWith("blob:") || lower.startsWith("data:"))
+                                ) {
+                                    return false
+                                }
                                 if (!InstagramReelClient.isAllowedWebViewUrl(target)) return true
-                                // Block navigating to raw download endpoints or external login pages outside /embed/
-                                val lower = target.orEmpty().lowercase()
+                                // Block navigating away from /embed/ to login/profile/download pages
                                 if (lower.contains("/accounts/login") || lower.contains("dl=1")) return true
+                                if (request.isForMainFrame && !lower.contains("/embed")) return true
                                 return false
                             }
 
@@ -252,6 +340,18 @@ fun ViewOnlyReelWebView(
                                 if (request?.isForMainFrame == true) {
                                     isPageLoading = false
                                     pageError = "Couldn't load this Reel. Check your connection and retry."
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: android.webkit.WebResourceResponse?,
+                            ) {
+                                val code = errorResponse?.statusCode ?: return
+                                if (request?.isForMainFrame == true && code >= 400) {
+                                    isPageLoading = false
+                                    pageError = "This Reel is unavailable right now (HTTP $code)."
                                 }
                             }
 
@@ -304,6 +404,60 @@ fun ViewOnlyReelWebView(
             }
         }
 
+        if (embedVideoMissing && pageError == null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(start = 16.dp, bottom = 28.dp, end = 88.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Reel not playing?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            embedVideoMissing = false
+                            pageError = null
+                            isPageLoading = true
+                            hasCommittedVisible = false
+                            reloadKey++
+                        },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("Retry", fontWeight = FontWeight.Bold)
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            if (onOpenFallback != null) {
+                                onOpenFallback()
+                            } else {
+                                val target = parsed?.canonicalUrl ?: reelUrl
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(target),
+                                ).apply {
+                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }
+                        },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("Open IG", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         if (pageError != null) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -329,16 +483,34 @@ fun ViewOnlyReelWebView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    Button(
-                        onClick = {
-                            pageError = null
-                            isPageLoading = true
-                            hasCommittedVisible = false
-                            reloadKey++
-                        },
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                embedVideoMissing = false
+                                pageError = null
+                                isPageLoading = true
+                                hasCommittedVisible = false
+                                reloadKey++
+                            },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.SemiBold)
+                        }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                val target = parsed?.canonicalUrl ?: reelUrl
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(target),
+                                ).apply {
+                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("Open IG", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

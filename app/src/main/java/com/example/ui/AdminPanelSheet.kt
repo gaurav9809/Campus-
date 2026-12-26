@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Cast
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,18 +36,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.AppUpdateConfig
 import com.example.data.Circle
 import com.example.data.CircleMember
 import com.example.data.CircleRepository
@@ -68,6 +78,7 @@ fun AdminPanelSheet(
     inviteActive: Boolean,
     members: List<CircleMember>,
     reels: List<SharedReel>,
+    appUpdateConfig: AppUpdateConfig? = null,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onToggleCircleReels: (Boolean) -> Unit,
@@ -80,10 +91,27 @@ fun AdminPanelSheet(
     onRotateCode: () -> Unit,
     onShareNewReel: () -> Unit,
     onOpenCreateGroup: () -> Unit,
+    onSaveUpdateConfig: (versionCode: Int, versionName: String, apkUrl: String?, releaseNotes: String?, githubRepo: String?) -> Unit = { _, _, _, _, _ -> },
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val pendingMembers = members.filter { it.parsedStatus == MemberStatus.PENDING }
     val approvedMembers = members.filter { it.parsedStatus == MemberStatus.APPROVED }
+
+    var repoInput by remember(appUpdateConfig?.githubRepo) {
+        mutableStateOf(appUpdateConfig?.githubRepo.orEmpty())
+    }
+    var versionNameInput by remember(appUpdateConfig?.latestVersionName) {
+        mutableStateOf(appUpdateConfig?.latestVersionName ?: BuildConfig.VERSION_NAME)
+    }
+    var versionCodeInput by remember(appUpdateConfig?.latestVersionCode) {
+        mutableStateOf((appUpdateConfig?.latestVersionCode ?: BuildConfig.VERSION_CODE.toLong()).toString())
+    }
+    var apkUrlInput by remember(appUpdateConfig?.apkUrl) {
+        mutableStateOf(appUpdateConfig?.apkUrl.orEmpty())
+    }
+    var releaseNotesInput by remember(appUpdateConfig?.releaseNotes) {
+        mutableStateOf(appUpdateConfig?.releaseNotes.orEmpty())
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -391,6 +419,120 @@ fun AdminPanelSheet(
                                 onCheckedChange = { allowed -> onSetMemberReelsAccess(member, allowed) },
                                 modifier = Modifier.testTag("admin_reel_access_${member.userId}"),
                             )
+                        }
+                    }
+                }
+            }
+
+            // In-App Update Publisher (Option 2: GitHub Releases or direct APK link)
+            item(key = "admin_app_update_card") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "In-App Update Publisher",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                )
+                                Text(
+                                    text = "Current app build: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = repoInput,
+                            onValueChange = { repoInput = it.take(120) },
+                            label = { Text("GitHub Repo (optional)") },
+                            placeholder = { Text("username/Loopin") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_update_github_repo_input"),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = versionNameInput,
+                                onValueChange = { versionNameInput = it.take(40) },
+                                label = { Text("Version Name") },
+                                placeholder = { Text("1.1") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_update_version_name_input"),
+                            )
+                            OutlinedTextField(
+                                value = versionCodeInput,
+                                onValueChange = { versionCodeInput = it.filter(Char::isDigit).take(6) },
+                                label = { Text("Code") },
+                                placeholder = { Text("2") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(0.75f)
+                                    .testTag("admin_update_version_code_input"),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = apkUrlInput,
+                            onValueChange = { apkUrlInput = it.take(500) },
+                            label = { Text("Direct APK / Release URL (https://)") },
+                            placeholder = { Text("https://github.com/user/repo/releases/latest") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_update_apk_url_input"),
+                        )
+                        OutlinedTextField(
+                            value = releaseNotesInput,
+                            onValueChange = { releaseNotesInput = it.take(1000) },
+                            label = { Text("What's new (optional)") },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_update_notes_input"),
+                        )
+                        Button(
+                            onClick = {
+                                val parsedCode = versionCodeInput.toIntOrNull()?.coerceIn(1, 100000)
+                                    ?: BuildConfig.VERSION_CODE
+                                onSaveUpdateConfig(
+                                    parsedCode,
+                                    versionNameInput.ifBlank { BuildConfig.VERSION_NAME },
+                                    apkUrlInput.trim().ifBlank { null },
+                                    releaseNotesInput.trim().ifBlank { null },
+                                    repoInput.trim().ifBlank { null },
+                                )
+                            },
+                            enabled = !isBusy && versionNameInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_save_update_config_button"),
+                        ) {
+                            Text("Save Update Config", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

@@ -124,7 +124,18 @@ service cloud.firestore {
              data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64 &&
              data.messageType in ['TEXT', 'REEL'] &&
              data.encryptionVersion is int && data.encryptionVersion == 1 &&
+             (!('deleted' in data) || data.deleted is bool) &&
+             (!('deletedAt' in data) || isValidTimestamp(data.deletedAt)) &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUpdateConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000 &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
+             (!('apkUrl' in data) || (data.apkUrl is string && data.apkUrl.size() <= 500 && data.apkUrl.matches('^https://.*'))) &&
+             (!('releaseNotes' in data) || (data.releaseNotes is string && data.releaseNotes.size() <= 1000)) &&
+             (!('githubRepo' in data) || (data.githubRepo is string && data.githubRepo.size() >= 3 && data.githubRepo.size() <= 120 && data.githubRepo.matches('^[a-zA-Z0-9_.\\-]+/[a-zA-Z0-9_.\\-]+$'))) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     function isValidPost(data) {
@@ -185,6 +196,20 @@ service cloud.firestore {
              data.expiresAt is timestamp &&
              data.expiresAt > data.createdAt &&
              data.expiresAt <= data.createdAt + duration.value(25, 'h');
+    }
+
+    // ---- App Update Config (Creator-managed, Read-only for signed-in users) ----
+    match /appConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'update';
+      allow list: if false;
+
+      allow create, update: if isAppCreator() &&
+                               docId == 'update' &&
+                               incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'apkUrl', 'releaseNotes', 'githubRepo', 'updatedAt']) &&
+                               isValidUpdateConfig(incoming());
+
+      allow delete: if isAppCreator() && docId == 'update';
     }
 
     // ---- Users (Strict Owner-Only PII Isolation) ----
@@ -360,7 +385,18 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['senderId', 'senderName', 'ciphertext', 'iv', 'messageType', 'encryptionVersion', 'createdAt']) &&
                          isValidEncryptedMessage(incoming());
 
-        allow update: if false; // Messages are immutable E2E envelopes
+        allow update: if isValidId(messageId) &&
+                         isCircleMember(circleId) &&
+                         isValidEncryptedMessage(incoming()) &&
+                         (existing().senderId == request.auth.uid || isCircleAdmin(circleId)) &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().senderName == existing().senderName &&
+                         incoming().encryptionVersion == existing().encryptionVersion &&
+                         incoming().createdAt == existing().createdAt &&
+                         (!('deleted' in existing()) || existing().deleted == false) &&
+                         incoming().deleted == true &&
+                         isValidTimestamp(incoming().deletedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'ciphertext', 'iv', 'messageType', 'deletedAt']);
 
         allow delete: if isValidId(messageId) && isCircleMember(circleId) && (
                          existing().senderId == request.auth.uid || isCircleAdmin(circleId)

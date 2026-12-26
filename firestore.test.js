@@ -503,3 +503,142 @@ test("Only app creator can create new circles; members can customize avatar, nam
   );
 });
 
+test("Chat message soft-delete replaces payload for sender/admin and blocks un-delete or hijacking", async () => {
+  await seedCircleWithAdmin();
+  const ts = pastDate(1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+
+  // Add Bob as approved member
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).update({
+      memberUids: [ALICE_UID, BOB_UID],
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_bob").set({
+      senderId: BOB_UID,
+      senderName: "Bob",
+      ciphertext: "ORIGINAL_SECRET",
+      iv: "RANDOM_IV_1234",
+      messageType: "TEXT",
+      encryptionVersion: 1,
+      createdAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_alice").set({
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      ciphertext: "ADMIN_SECRET",
+      iv: "RANDOM_IV_5678",
+      messageType: "TEXT",
+      encryptionVersion: 1,
+      createdAt: ts,
+    });
+  });
+
+  // Outsider or non-admin peer CANNOT soft-delete Alice's message
+  await assertFails(
+    eveDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_alice").update({
+      deleted: true,
+      ciphertext: "DELETED",
+      iv: "00000000",
+      messageType: "TEXT",
+      deletedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_alice").update({
+      deleted: true,
+      ciphertext: "DELETED",
+      iv: "00000000",
+      messageType: "TEXT",
+      deletedAt: pastDate(200),
+    })
+  );
+
+  // Sender Bob CANNOT edit message without setting deleted: true
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_bob").update({
+      ciphertext: "TAMPERED_TEXT",
+      deletedAt: pastDate(200),
+    })
+  );
+
+  // Sender Bob CAN soft-delete their own message
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_bob").update({
+      deleted: true,
+      ciphertext: "DELETED",
+      iv: "00000000",
+      messageType: "TEXT",
+      deletedAt: pastDate(200),
+    })
+  );
+
+  // Nobody can un-delete an already soft-deleted message
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_bob").update({
+      deleted: false,
+      ciphertext: "RESTORED",
+      iv: "00000000",
+      messageType: "TEXT",
+      deletedAt: pastDate(100),
+    })
+  );
+
+  // Circle admin Alice can soft-delete another message
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("messages").doc("msg_alice").update({
+      deleted: true,
+      ciphertext: "DELETED",
+      iv: "00000000",
+      messageType: "TEXT",
+      deletedAt: pastDate(100),
+    })
+  );
+});
+
+test("App update config is readable by signed-in users and writable only by app creator", async () => {
+  const creatorDb = testEnv.authenticatedContext("creator_uid", { email: "jangidgaurav184@gmail.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@college.edu" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Regular member cannot publish app updates
+  await assertFails(
+    bobDb.collection("appConfig").doc("update").set({
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      apkUrl: "https://example.com/app.apk",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject insecure http:// apkUrl
+  await assertFails(
+    creatorDb.collection("appConfig").doc("update").set({
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      apkUrl: "http://insecure.example.com/app.apk",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // App creator can publish valid update config
+  await assertSucceeds(
+    creatorDb.collection("appConfig").doc("update").set({
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      apkUrl: "https://github.com/gaurav/loopin/releases/latest",
+      releaseNotes: "Fixes and improvements",
+      githubRepo: "gaurav/loopin",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Signed-in users can read appConfig/update; unauthenticated users and listing are blocked
+  await assertSucceeds(bobDb.collection("appConfig").doc("update").get());
+  await assertFails(unauthDb.collection("appConfig").doc("update").get());
+  await assertFails(bobDb.collection("appConfig").get());
+});
+
+

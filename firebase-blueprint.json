@@ -95,6 +95,8 @@
         "iv": { "type": "string", "description": "Base64 12-byte GCM initialization vector." },
         "messageType": { "type": "string", "enum": ["TEXT", "REEL"] },
         "encryptionVersion": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "senderName", "ciphertext", "iv", "messageType", "encryptionVersion", "createdAt"]
@@ -166,6 +168,20 @@
         "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "imageBase64", "viewedByUids", "createdAt", "updatedAt", "expiresAt"]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "Creator-managed in-app update metadata pointing to the latest release or GitHub repo.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "apkUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "githubRepo": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "updatedAt"]
     }
   },
   "firestore": {
@@ -212,6 +228,10 @@
     "/circles/{circleId}/snaps/{snapId}": {
       "schema": "Snap",
       "description": "24-hour ephemeral snaps/stories auto-expiring after 24 hours."
+    },
+    "/appConfig/update": {
+      "schema": "AppUpdateConfig",
+      "description": "Global creator-published update metadata for in-app update prompts."
     }
   }
 }

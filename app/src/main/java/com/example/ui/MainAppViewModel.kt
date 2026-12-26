@@ -3,8 +3,11 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateInfo
 import com.example.core.UiState
 import com.example.core.friendlyFirestoreMessage
+import com.example.data.AppUpdateConfig
 import com.example.data.Circle
 import com.example.data.CircleMember
 import com.example.data.CircleRepository
@@ -78,6 +81,12 @@ class MainAppViewModel(
     private val _activeSnapGroupAuthorId = MutableStateFlow<String?>(null)
     val activeSnapGroupAuthorId: StateFlow<String?> = _activeSnapGroupAuthorId.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     val circlesState: StateFlow<UiState<List<Circle>>> = repository.observeMyCircles(currentUserId)
         .map<List<Circle>, UiState<List<Circle>>> { circles ->
             if (_selectedCircleId.value == null && circles.isNotEmpty()) {
@@ -89,6 +98,13 @@ class MainAppViewModel(
         }
         .catch { error -> emit(unwrapToError(error, "Failed to load circles")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    val appUpdateConfig: StateFlow<AppUpdateConfig?> = repository.observeAppUpdateConfig(currentUserId)
+        .catch { error ->
+            if (error is CancellationException && !hasFirestoreCause(error)) throw error
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), null)
 
     val myUserProfile: StateFlow<UserProfile?> = repository.observeMyUserProfile(currentUserId)
         .catch { error ->
@@ -181,7 +197,7 @@ class MainAppViewModel(
             is UiState.Error -> msgState
             is UiState.Success -> {
                 val decrypted = msgState.data.map { enc ->
-                    val plain = if (groupKey != null) {
+                    val plain = if (!enc.deleted && groupKey != null) {
                         repository.cryptoManager.decryptMessage(enc.ciphertext, enc.iv, groupKey)
                     } else null
                     DecryptedMessageItem(
@@ -191,7 +207,8 @@ class MainAppViewModel(
                         plaintext = plain,
                         messageType = enc.parsedType,
                         createdAt = enc.createdAt,
-                        decryptedSuccessfully = plain != null,
+                        decryptedSuccessfully = !enc.deleted && plain != null,
+                        isDeleted = enc.deleted,
                     )
                 }
                 UiState.Success(decrypted)
@@ -712,6 +729,48 @@ class MainAppViewModel(
         val label = if (!snap.caption.isNullOrBlank()) "\"${snap.caption.take(30)}\"" else "your Snap"
         sendMessage("Replied to ${snap.authorName} ($label): $clean", MessageType.TEXT)
         _events.tryEmit("Encrypted reply sent to chat!")
+    }
+
+    fun checkForAppUpdates(userInitiated: Boolean = false) {
+        viewModelScope.launch {
+            val found = AppUpdateChecker.checkForUpdate(appUpdateConfig.value)
+            _availableUpdate.value = found
+            if (found != null) {
+                _showUpdateDialog.value = true
+            } else if (userInitiated) {
+                _events.tryEmit("You are on the latest version!")
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun saveAppUpdateConfig(
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String?,
+        releaseNotes: String?,
+        githubRepo: String?,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveAppUpdateConfig(
+                latestVersionCode = versionCode,
+                latestVersionName = versionName,
+                apkUrl = apkUrl,
+                releaseNotes = releaseNotes,
+                githubRepo = githubRepo,
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.tryEmit("App update config saved!")
+                checkForAppUpdates(userInitiated = false)
+            }.onFailure { err ->
+                _events.tryEmit(friendlyFirestoreMessage(err))
+            }
+        }
     }
 
     fun clearSessionKeys() {
